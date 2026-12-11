@@ -33,7 +33,10 @@ from shell_setup import (  # noqa: E402
     ENGINE_SCRIPT,
     PLUGIN_ROOT,
     SUPPORTED_CLIS,
+    any_plugin_installed_globally,
     check_env_status,
+    get_fresh_home,
+    has_fresh_plugin_dir,
     setup_shell_wrapper,
     should_inject_plugin_dir,
     supervisor_lease_dir,
@@ -227,10 +230,29 @@ def resolve_real_binary(binary: str) -> str | None:
     return None
 
 
+def positional_tokens(cli_args: list[str]) -> list[str]:
+    tokens: list[str] = []
+    i = 0
+    while i < len(cli_args):
+        tok = cli_args[i]
+        if tok == "--":
+            tokens.extend(cli_args[i + 1 :])
+            break
+        if tok in PASSTHROUGH_VALUE_FLAGS or tok in ("-s", "--scope", "--marketplace"):
+            i += 2
+        elif tok.startswith("-"):
+            i += 1
+        else:
+            tokens.append(tok)
+            i += 1
+    return tokens
+
+
 def is_passthrough_invocation(cli_args: list[str]) -> bool:
     if not cli_args:
         return False
-    if cli_args[0] in PASSTHROUGH_SUBCOMMANDS:
+    pos = positional_tokens(cli_args)
+    if pos and pos[0] in PASSTHROUGH_SUBCOMMANDS:
         return True
     i = 0
     while i < len(cli_args):
@@ -243,6 +265,28 @@ def is_passthrough_invocation(cli_args: list[str]) -> bool:
             i += 2
         else:
             i += 1
+    return False
+
+
+def is_fresh_plugin_uninstall(cli_args: list[str]) -> bool:
+    pos = positional_tokens(cli_args)
+    if len(pos) >= 3 and pos[0] in ("plugin", "plugins") and pos[1] in ("uninstall", "remove", "rm"):
+        return any(t == "fresh" or t.startswith("fresh@") or "fresh-context" in t for t in pos[2:])
+    if len(pos) >= 4 and pos[0] in ("plugin", "plugins") and pos[1] == "marketplace" and pos[2] in ("remove", "rm"):
+        return any("fresh-context" in t for t in pos[3:])
+    return False
+
+
+def cleanup_shell_if_no_plugins_installed() -> bool:
+    if any_plugin_installed_globally():
+        return False
+    res = uninstall_shell_wrapper()
+    if res["removed_rc_block"] or res["removed_install_dir"]:
+        sys.stderr.write(
+            f"Fresh Context: removed shell wrappers from {res['rc_file']} and deleted {res['install_dir']}\n"
+        )
+        sys.stderr.flush()
+        return True
     return False
 
 
@@ -374,8 +418,11 @@ def build_round2_cmd(
             filtered_copilot.append(tok)
             i += 1
 
+    has_name_flag = any(a in ("-n", "--name") or a.startswith("--name=") for a in filtered_copilot)
     cmd.extend(filtered_copilot)
     cmd.extend(["--session-id", new_session_id])
+    if not has_name_flag and not was_print_mode:
+        cmd.extend(["--name", "Fresh Context - Round 2 Review"])
     cmd.extend(["-p", round2_prompt] if was_print_mode else ["-i", round2_prompt])
     return cmd
 
@@ -501,6 +548,16 @@ def run_supervisor(cfg: dict[str, Any]) -> int:
         return 127
 
     if initial_task is None and is_passthrough_invocation(cli_args):
+        if is_fresh_plugin_uninstall(cli_args):
+            rc = subprocess.run([resolved_bin, *cli_args], check=False).returncode
+            if rc == 0:
+                cleanup_shell_if_no_plugins_installed()
+            return rc
+        os.execv(resolved_bin, [resolved_bin, *cli_args])
+
+    from_fresh_home = PLUGIN_ROOT.resolve() == get_fresh_home()
+    if from_fresh_home and initial_task is None and not has_fresh_plugin_dir(cli_args) and not any_plugin_installed_globally():
+        cleanup_shell_if_no_plugins_installed()
         os.execv(resolved_bin, [resolved_bin, *cli_args])
 
     cwd = Path.cwd().resolve()
@@ -597,6 +654,8 @@ def run_supervisor(cfg: dict[str, Any]) -> int:
                 restore_tty_attrs(saved_tty, cli_kind)
 
             if not relay_data or relay_data.get("action") != "start_round_2":
+                if from_fresh_home and not has_fresh_plugin_dir(cli_args):
+                    cleanup_shell_if_no_plugins_installed()
                 return proc1.returncode if proc1.returncode is not None else 0
 
             round2_prompt = str(relay_data.get("round2_prompt") or "").strip()
@@ -610,6 +669,8 @@ def run_supervisor(cfg: dict[str, Any]) -> int:
             round2_cwd = Path(relay_cwd_str).resolve() if relay_cwd_str and Path(relay_cwd_str).is_dir() else cwd
 
             print_transition_banner(relay_data.get("run_id"))
+            if sys.stdout.isatty() and cli_kind in ("copilot", "codex"):
+                time.sleep(1.0)
 
             round2_env = os.environ.copy()
             round2_env.pop("FRESH_SUPERVISOR_PID", None)

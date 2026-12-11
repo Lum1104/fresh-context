@@ -56,13 +56,13 @@ Round 2：全新上下文独立审查
 ### 1. 安装插件
 
 ```bash
-# Claude Code（在会话内输入）
-/plugin install fresh --marketplace Lum1104/fresh-context
+# Claude Code
+claude plugin install fresh --marketplace Lum1104/fresh-context
 
-# GitHub Copilot CLI（在终端执行）
+# GitHub Copilot CLI
 copilot plugin install Lum1104/fresh-context
 
-# OpenAI Codex CLI（在终端执行，首次打开 codex 时按提示信任插件 Hook）
+# OpenAI Codex CLI（首次打开 codex 时按提示信任插件 Hook）
 codex plugin marketplace add Lum1104/fresh-context
 codex plugin add fresh@fresh-context
 ```
@@ -81,6 +81,22 @@ $fresh 排查并修复连接池在高并发超时下的连接泄漏问题
 
 - **首次运行自动配置**：第一次触发时，若检测到终端尚未配置外层接力函数，Agent 会自动向 `~/.zshrc`（或 `~/.bashrc`）写入 `claude` / `copilot` / `codex` 包装函数，提示你重开一次终端生效。
 - **后续无感运行**：之后每次直接运行 `claude`、`copilot` 或 `codex` 并触发任务，第一轮结束后会自动清空上下文并拉起第二轮审查。
+
+### 3. 卸载
+
+```bash
+# Claude Code
+claude plugin uninstall fresh
+
+# GitHub Copilot CLI
+copilot plugin uninstall fresh
+
+# OpenAI Codex CLI
+codex plugin remove fresh@fresh-context
+codex plugin marketplace remove fresh-context
+```
+
+从所有 CLI 卸载插件后，`~/.zshrc`（或 `~/.bashrc`）中的包装函数与 `~/.fresh-context` 目录会自动一并清理。
 
 ---
 
@@ -101,7 +117,6 @@ $fresh 排查并修复连接池在高并发超时下的连接泄漏问题
 
 - `/fresh:clean`（Codex 中为 `$clean`）：随时中止当前流程，将根目录三份文件移入 `.fresh-archive/` 并重置状态。
 - `python3 -B ~/.fresh-context/scripts/fresh_supervisor.py status`：查看当前目录的运行状态。
-- `python3 -B ~/.fresh-context/scripts/fresh_supervisor.py uninstall-shell`：移除 `~/.zshrc` / `~/.bashrc` 中的包装函数及 `~/.fresh-context` 目录。
 
 ---
 

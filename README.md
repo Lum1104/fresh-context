@@ -56,13 +56,13 @@ Round 2: Independent Review in a Fresh Context
 ### 1. Install the Plugin
 
 ```bash
-# Claude Code (run inside an interactive session)
-/plugin install fresh --marketplace Lum1104/fresh-context
+# Claude Code
+claude plugin install fresh --marketplace Lum1104/fresh-context
 
-# GitHub Copilot CLI (run in terminal)
+# GitHub Copilot CLI
 copilot plugin install Lum1104/fresh-context
 
-# OpenAI Codex CLI (run in terminal; trust plugin hooks when prompted on first launch)
+# OpenAI Codex CLI (trust plugin hooks when prompted on first launch)
 codex plugin marketplace add Lum1104/fresh-context
 codex plugin add fresh@fresh-context
 ```
@@ -81,6 +81,22 @@ $fresh Diagnose and fix the connection leak in the pool under concurrent timeout
 
 - **Automatic first-run setup**: On first invocation, if shell wrapper functions are not yet active, the agent automatically installs transparent `claude` / `copilot` / `codex` wrapper functions into `~/.zshrc` (or `~/.bashrc`) and asks you to reopen your terminal once.
 - **Zero-friction workflow afterward**: Every subsequent `claude`, `copilot`, or `codex` session automatically resets context after Round 1 and launches Round 2 for independent review.
+
+### 3. Uninstall
+
+```bash
+# Claude Code
+claude plugin uninstall fresh
+
+# GitHub Copilot CLI
+copilot plugin uninstall fresh
+
+# OpenAI Codex CLI
+codex plugin remove fresh@fresh-context
+codex plugin marketplace remove fresh-context
+```
+
+Once uninstalled from all CLIs, the shell wrapper functions in `~/.zshrc` (or `~/.bashrc`) and `~/.fresh-context` are cleaned up automatically.
 
 ---
 
@@ -101,7 +117,6 @@ $fresh Diagnose and fix the connection leak in the pool under concurrent timeout
 
 - `/fresh:clean` (`$clean` in Codex): Abort the active workflow at any time, archive the three root files into `.fresh-archive/`, and reset state.
 - `python3 -B ~/.fresh-context/scripts/fresh_supervisor.py status`: Inspect current Fresh Context state in the working directory.
-- `python3 -B ~/.fresh-context/scripts/fresh_supervisor.py uninstall-shell`: Remove the wrapper functions from `~/.zshrc` / `~/.bashrc` and delete `~/.fresh-context`.
 
 ---
 

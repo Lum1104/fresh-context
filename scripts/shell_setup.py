@@ -22,7 +22,7 @@ ENGINE_SCRIPT = PLUGIN_ROOT / "scripts" / "fresh_engine.py"
 SUPPORTED_CLIS = ("claude", "copilot", "codex")
 RC_BLOCK_START = "# >>> fresh-context >>>"
 RC_BLOCK_END = "# <<< fresh-context <<<"
-BUNDLE_ITEMS = (".claude-plugin", "hooks", "scripts", "skills")
+BUNDLE_ITEMS = ("scripts",)
 
 
 def pid_alive(pid: int) -> bool:
@@ -167,6 +167,11 @@ def setup_shell_wrapper(explicit_rc: str | None = None) -> dict[str, Any]:
     src_root = PLUGIN_ROOT.resolve()
     if src_root != fresh_home:
         fresh_home.mkdir(parents=True, exist_ok=True)
+        if not (fresh_home / ".git").exists():
+            for stale in (".claude-plugin", "hooks", "skills"):
+                stale_path = fresh_home / stale
+                if stale_path.exists():
+                    shutil.rmtree(stale_path) if stale_path.is_dir() else stale_path.unlink()
         for item in BUNDLE_ITEMS:
             src = src_root / item
             dst = fresh_home / item
@@ -208,9 +213,11 @@ def uninstall_shell_wrapper(explicit_rc: str | None = None) -> dict[str, Any]:
         if removed_block:
             rc_file.write_text(cleaned, encoding="utf-8")
 
+    shutil.rmtree(supervisor_lease_dir(), ignore_errors=True)
+
     fresh_home = get_fresh_home()
     removed_dir = False
-    if fresh_home.exists() and fresh_home != PLUGIN_ROOT.resolve():
+    if fresh_home.exists() and not (fresh_home / ".git").exists():
         shutil.rmtree(fresh_home)
         removed_dir = True
 
@@ -305,6 +312,10 @@ def is_plugin_installed_globally(cli_kind: str) -> bool:
     if not copilot_dir.is_dir():
         return False
     return any(is_fresh_plugin_root(p.parent.parent) for p in copilot_dir.glob("**/.claude-plugin/plugin.json"))
+
+
+def any_plugin_installed_globally() -> bool:
+    return any(is_plugin_installed_globally(cli) for cli in SUPPORTED_CLIS)
 
 
 def should_inject_plugin_dir(cli_kind: str, auto_plugin: bool | None, cli_args: list[str]) -> bool:

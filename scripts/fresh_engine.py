@@ -720,8 +720,31 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
         return 0
 
     state = load_state(cwd)
-    if state.get("active") and sync_supervisor_env(state, cwd):
-        save_state(cwd, state)
+    if state.get("active"):
+        changed = sync_supervisor_env(state, cwd)
+        if int(state.get("round", 1)) == 2 and not state.get("round2_prompt_delivered"):
+            state["round2_prompt_delivered"] = True
+            save_state(cwd, state)
+            if "Fresh Context — Round 2" not in prompt:
+                prompt_file = state.get("round2_prompt_file")
+                if prompt_file and Path(prompt_file).is_file():
+                    r2_text = Path(prompt_file).read_text(encoding="utf-8").strip()
+                    if r2_text:
+                        print(
+                            json.dumps(
+                                {
+                                    "hookSpecificOutput": {
+                                        "hookEventName": "UserPromptSubmit",
+                                        "additionalContext": r2_text,
+                                    }
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        return 0
+            return 0
+        if changed:
+            save_state(cwd, state)
     return 0
 
 

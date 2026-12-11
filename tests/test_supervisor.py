@@ -181,6 +181,7 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
             )
             self.assertTrue(setup_res["ok"])
             self.assertTrue((fresh_home / "scripts" / "fresh_supervisor.py").is_file())
+            self.assertFalse((fresh_home / ".claude-plugin").exists())
             rc_text = rc_file.read_text(encoding="utf-8")
             for cli in ("claude", "copilot", "codex"):
                 self.assertIn(f"{cli}() {{", rc_text)
@@ -196,27 +197,50 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
             )
             self.assertEqual(st2["status"], "needs_reload")
 
-            un_res = json.loads(
-                subprocess.run(
-                    [sys.executable, "-B", str(SUPERVISOR_PATH), "uninstall-shell"],
-                    env=env,
-                    text=True,
-                    stdout=subprocess.PIPE,
-                    check=True,
-                ).stdout
+            # Native CLI plugin uninstall via installed supervisor auto-cleans rc_file and fresh_home
+            noop_cli = root / "noop-copilot"
+            noop_cli.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n", encoding="utf-8")
+            noop_cli.chmod(noop_cli.stat().st_mode | stat.S_IXUSR)
+            env["CLAUDE_CONFIG_DIR"] = str(root / ".empty-claude")
+            env["COPILOT_HOME"] = str(root / ".empty-copilot")
+            env["CODEX_HOME"] = str(root / ".empty-codex")
+
+            un_cli = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(fresh_home / "scripts" / "fresh_supervisor.py"),
+                    "copilot",
+                    "--fresh-bin",
+                    str(noop_cli),
+                    "plugin",
+                    "uninstall",
+                    "fresh",
+                ],
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
             )
-            self.assertTrue(un_res["removed_rc_block"])
-            self.assertTrue(un_res["removed_install_dir"])
+            self.assertIn("removed shell wrappers", un_cli.stderr)
+            self.assertFalse(fresh_home.exists())
             self.assertNotIn(shell_setup.RC_BLOCK_START, rc_file.read_text(encoding="utf-8"))
             self.assertIn('export PATH="/usr/local/bin:$PATH"', rc_file.read_text(encoding="utf-8"))
 
     def test_command_builders_and_passthrough_rules(self) -> None:
         # Passthrough subcommands vs session-running commands
         self.assertTrue(fresh_supervisor.is_passthrough_invocation(["plugin", "add", "fresh@fresh-context"]))
+        self.assertTrue(fresh_supervisor.is_passthrough_invocation(["-c", 'a="b"', "plugin", "list"]))
         self.assertTrue(fresh_supervisor.is_passthrough_invocation(["--model", "o3", "-V"]))
         self.assertFalse(fresh_supervisor.is_passthrough_invocation(["-p", "explain --version output"]))
         self.assertFalse(fresh_supervisor.is_passthrough_invocation(["exec", "--json", "$fresh fix bug"]))
         self.assertFalse(fresh_supervisor.is_passthrough_invocation(["resume", "--last"]))
+
+        self.assertTrue(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "uninstall", "fresh"]))
+        self.assertTrue(fresh_supervisor.is_fresh_plugin_uninstall(["plugins", "remove", "-s", "user", "fresh@fresh-context"]))
+        self.assertTrue(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "remove", "fresh", "-m", "fresh-context"]))
+        self.assertFalse(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "uninstall", "other-plugin"]))
 
         # Codex never gets --plugin-dir or --session-id, strips resume/fork/-C/--worktree, preserves exec & flags
         r1_codex = fresh_supervisor.build_round1_cmd("codex", "/usr/bin/codex", ["-m", "o3"], True, "Fix bug")
