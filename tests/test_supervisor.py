@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -412,6 +413,37 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
             invocations = json.loads(inv_log.read_text(encoding="utf-8"))
             self.assertEqual(len(invocations), 2)
             self.assertEqual(invocations[1]["args"][:2], ["exec", "--json"])
+
+    def test_wrapper_loader_descendant_process_terminated_cleanly(self) -> None:
+        """Simulates `@github/copilot/npm-loader.js` (parent exits on SIGTERM without forwarding to child)."""
+        with tempfile.TemporaryDirectory(prefix="fresh-sup-loader-") as tmp:
+            cwd = Path(tmp).resolve()
+            child_script = cwd / "inner_native_cli.py"
+            child_script.write_text(
+                "import os, pathlib, signal, sys, time\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+                "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            loader_script = cwd / "npm_loader.py"
+            loader_script.write_text(
+                "import subprocess, sys\n"
+                "subprocess.run([sys.executable, '-B', sys.argv[1], sys.argv[2]])\n",
+                encoding="utf-8",
+            )
+            pid_file = cwd / "inner.pid"
+            proc = subprocess.Popen([sys.executable, "-B", str(loader_script), str(child_script), str(pid_file)])
+            deadline = time.monotonic() + 3.0
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(pid_file.exists(), "Inner child did not start")
+            inner_pid = int(pid_file.read_text(encoding="utf-8").strip())
+
+            fresh_supervisor.terminate_child_gracefully(proc, timeout_sec=2.0)
+            self.assertIsNotNone(proc.poll())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(inner_pid, 0)
 
 
 if __name__ == "__main__":

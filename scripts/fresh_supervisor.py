@@ -206,7 +206,7 @@ def restore_tty_attrs(saved: list[Any] | None, cli_kind: str) -> None:
         except termios.error:
             pass
     if sys.stdout.isatty():
-        seq = "\033[?2004l\033[?25h\033[0m"
+        seq = "\033[<u\033[>4;0m\033[?2004l\033[?1004l\033[?25h\033[0m"
         if cli_kind in ("copilot", "codex"):
             seq = "\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l" + seq
         sys.stdout.write(seq)
@@ -433,24 +433,81 @@ def build_round2_cmd(
     return cmd
 
 
-def terminate_child_gracefully(proc: subprocess.Popen[bytes], timeout_sec: float = 2.5) -> None:
-    if proc.poll() is not None:
-        return
-    for sig, wait_sec in ((signal.SIGTERM, timeout_sec), (signal.SIGHUP, 0.8)):
+def expand_process_tree(seeds: set[int]) -> set[int]:
+    try:
+        out = subprocess.check_output(
+            ["ps", "-ax", "-o", "pid=,ppid="],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set(seeds)
+
+    children_map: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children_map.setdefault(int(parts[1]), []).append(int(parts[0]))
+
+    tree = set(seeds)
+    stack = list(seeds)
+    while stack:
+        parent = stack.pop()
+        for child in children_map.get(parent, ()):
+            if child not in tree:
+                tree.add(child)
+                stack.append(child)
+    return tree
+
+
+def alive_tree_pids(proc: subprocess.Popen[bytes], tracked: set[int]) -> set[int]:
+    root_exited = proc.poll() is not None
+    alive: set[int] = set()
+    for pid in tracked:
+        if pid == proc.pid and root_exited:
+            continue
         try:
-            proc.send_signal(sig)
-        except OSError:
+            os.kill(pid, 0)
+            alive.add(pid)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            pass
+    return alive
+
+
+def terminate_child_gracefully(proc: subprocess.Popen[bytes], timeout_sec: float = 4.0) -> None:
+    tracked = expand_process_tree({proc.pid})
+    if not alive_tree_pids(proc, tracked):
+        return
+
+    for sig, wait_sec in ((signal.SIGTERM, timeout_sec), (signal.SIGHUP, 0.8)):
+        tracked = expand_process_tree(tracked)
+        targets = alive_tree_pids(proc, tracked)
+        if not targets:
             return
+        for pid in sorted(targets):
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
         deadline = time.monotonic() + wait_sec
         while time.monotonic() < deadline:
-            if proc.poll() is not None:
+            if not alive_tree_pids(proc, tracked):
                 return
             time.sleep(0.05)
-    try:
-        proc.kill()
-    except OSError:
-        pass
-    proc.wait()
+
+    tracked = expand_process_tree(tracked)
+    for pid in sorted(alive_tree_pids(proc, tracked)):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    if proc.poll() is None:
+        proc.wait()
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline and alive_tree_pids(proc, tracked):
+        time.sleep(0.02)
 
 
 def print_transition_banner(run_id: str | None) -> None:
