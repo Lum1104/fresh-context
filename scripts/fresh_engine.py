@@ -393,35 +393,18 @@ def validate_round1_artifacts(cwd: Path) -> list[str]:
 
 def build_round2_prompt(cwd: Path, state: dict[str, Any]) -> str:
     task_text = state.get("task_text", "").strip()
-    if not task_text and (cwd / "task.md").is_file():
-        task_text = (cwd / "task.md").read_text(encoding="utf-8").strip()
-
-    baseline_ref = (state.get("git_baseline") or {}).get("baseline_ref")
     engine_py = str(Path(__file__).resolve())
-    git_lines = [
-        f'- Inspect Round 1 changes against initial baseline: `python3 -B "{engine_py}" diff-baseline`',
-        f'- Roll back Round 1 code changes to initial baseline (preserves pre-existing uncommitted user edits and the three root files): `python3 -B "{engine_py}" restore-baseline --confirm`',
-    ]
-    if baseline_ref:
-        git_lines.insert(0, f"- Pre-Round-1 Git baseline ref: `{baseline_ref}`")
-    git_hints = "\n".join(f"   {line}" for line in git_lines)
-
+    header = f"{task_text}\n\n---\n\n" if task_text else ""
     return (
-        f"{task_text}\n\n"
-        "---\n\n"
-        "[Fresh Context — Round 2]\n"
-        "You are completing the task above as an autonomous agent in a clean context window. "
-        "A previous Round 1 attempt ran in this workspace and left `./task.md`, `./draft.md`, `./log.md`, and any workspace changes on disk.\n\n"
-        "1. **Understand the task independently first**: Read `./task.md` and inspect the relevant codebase and workspace state directly **before** reading `./draft.md` or `./log.md`, so Round 1's framing does not anchor your reasoning.\n"
-        "2. **Critically evaluate Round 1's work**: Read `./log.md` and `./draft.md`. Re-assess prior hypotheses, experiments, and conclusions with critical thinking:\n"
-        "   - Re-run tests, reproductions, and verification commands yourself rather than trusting prior claims.\n"
-        "   - Question any candidate direction dismissed in `./log.md` without concrete command/output evidence.\n"
-        "   - Check whether Round 1 truly solved the root problem, prematurely declared completion, or stopped at a suboptimal solution.\n"
-        "3. **Deliver the complete solution**: Continue, fix, optimize, or completely overturn Round 1's approach and finish implementing the task end-to-end.\n"
-        f"{git_hints}\n"
-        "4. **Finish**: Record Round 2's evaluation, actions, and verification results under `## Round 2` in `./log.md`, "
-        "append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` at the end of `./log.md`, and finish normally "
-        "(the three root files will be archived into `.fresh-archive/` automatically)."
+        f"{header}"
+        "Complete the task in `./task.md`.\n\n"
+        "A previous attempt already ran in this workspace and left `./draft.md`, `./log.md`, and any code changes. "
+        "Understand `./task.md` on your own first, then examine `./draft.md`, `./log.md`, and existing changes critically — "
+        "re-verify claims yourself rather than taking prior hypotheses, experiments, or conclusions at face value, "
+        "and feel free to build on, fix, or overturn the previous approach "
+        f'(`python3 -B "{engine_py}" diff-baseline` to view prior changes, '
+        f'`python3 -B "{engine_py}" restore-baseline --confirm` to roll them back).\n\n'
+        "Update `./log.md` with your work and append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` at the end of `./log.md` when finished."
     )
 
 
@@ -714,7 +697,7 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
         if int(state.get("round", 1)) == 2 and not state.get("round2_prompt_delivered"):
             state["round2_prompt_delivered"] = True
             save_state(cwd, state)
-            if "[Fresh Context — Round 2]" not in prompt:
+            if "ROUND2_COMPLETE" not in prompt:
                 prompt_file = state.get("round2_prompt_file")
                 if prompt_file and Path(prompt_file).is_file():
                     r2_text = Path(prompt_file).read_text(encoding="utf-8").strip()
@@ -800,9 +783,9 @@ def handle_hook_stop(payload: dict[str, Any]) -> int:
             state["round2_gate_retries"] = r2_retries + 1
             save_state(cwd, state)
             reason = (
-                "Fresh Context Round 2 check: record Round 2's evaluation, actions, and verification results "
-                "under `## Round 2` in `./log.md`, then append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` "
-                "at the end of `./log.md` before finishing (or `<!-- FRESH_STATUS: WAITING_FOR_USER -->` if awaiting user input)."
+                "Update `./log.md` with your Round 2 work and verification results, then append "
+                "`<!-- FRESH_STATUS: ROUND2_COMPLETE -->` at the end of `./log.md` before finishing "
+                "(or `<!-- FRESH_STATUS: WAITING_FOR_USER -->` if awaiting user input)."
             )
             print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
             return 0

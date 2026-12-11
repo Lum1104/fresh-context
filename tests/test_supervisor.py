@@ -353,19 +353,19 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
                         self.assertIn("--dangerously-bypass-approvals-and-sandbox", r2["args"])
                         self.assertTrue(r1["args"][-1].startswith("$fresh "))
                         self.assertTrue(r2["args"][-1].startswith(task_desc))
-                        self.assertIn("[Fresh Context — Round 2]", r2["args"][-1])
+                        self.assertIn("Complete the task in `./task.md`.", r2["args"][-1])
                     elif cli_kind == "claude":
                         self.assertIn("--dangerously-skip-permissions", r2["args"])
                         self.assertIn("--session-id", r2["args"])
                         self.assertTrue(r2["args"][-1].startswith(task_desc))
-                        self.assertIn("[Fresh Context — Round 2]", r2["args"][-1])
+                        self.assertIn("Complete the task in `./task.md`.", r2["args"][-1])
                     else:
                         self.assertIn("--allow-all", r2["args"])
                         self.assertNotIn("--name", r2["args"])
                         self.assertIn("--session-id", r2["args"])
                         i_idx = r2["args"].index("-i")
                         self.assertTrue(r2["args"][i_idx + 1].startswith(task_desc))
-                        self.assertIn("[Fresh Context — Round 2]", r2["args"][i_idx + 1])
+                        self.assertIn("Complete the task in `./task.md`.", r2["args"][i_idx + 1])
 
                     self.assertIn("x is None", (cwd / "solution.py").read_text(encoding="utf-8"))
                     self.assertFalse((cwd / "task.md").exists())

@@ -194,7 +194,7 @@ class FreshEngineTest(unittest.TestCase):
             prompt_file = Path(st_r2["state"]["round2_prompt_file"])
             prompt_txt = prompt_file.read_text(encoding="utf-8")
             self.assertTrue(prompt_txt.startswith("Fix add() bug in main.py and add tests"))
-            self.assertIn("[Fresh Context — Round 2]", prompt_txt)
+            self.assertIn("Complete the task in `./task.md`.", prompt_txt)
             self.assertIn("restore-baseline --confirm", prompt_txt)
 
             # 6. Round 2 Stop without ROUND2_COMPLETE reminds once, then archives on ROUND2_COMPLETE
