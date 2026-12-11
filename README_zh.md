@@ -10,7 +10,7 @@
 
 ## 评测效果（FAIBench）
 
-在 **FAIBench**（DeepSeek Flash，A100 80GB）上的实测结果：
+在 [**FAIBench**](https://arxiv.org/abs/2609.10226)（DeepSeek Flash，A100 80GB）上的实测结果：
 
 | 机制改进 | 题数 | 修改前 | 修改后 | 提升 |
 | :--- | :---: | ---: | ---: | ---: |

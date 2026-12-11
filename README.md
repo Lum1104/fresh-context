@@ -10,7 +10,7 @@ Core idea: **Preserve workspace progress and objective evidence on disk, wipe th
 
 ## Benchmark Results (FAIBench)
 
-Evaluated on **FAIBench** (DeepSeek Flash, A100 80GB):
+Evaluated on [**FAIBench**](https://arxiv.org/abs/2609.10226) (DeepSeek Flash, A100 80GB):
 
 | Mechanism | Tasks | Before | After | Gain |
 | :--- | :---: | ---: | ---: | ---: |
