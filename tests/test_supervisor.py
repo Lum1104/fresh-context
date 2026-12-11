@@ -121,8 +121,8 @@ MOCK_CLI_SOURCE = textwrap.dedent(
         )
         with (cwd / "log.md").open("a", encoding="utf-8") as fh:
             fh.write(
-                "\\n## Round 2 Critical Review\\n"
-                "Verdict: `[AMEND]` — Round 1 prematurely dismissed `None` input; added guard and verified.\\n\\n"
+                "\\n## Round 2\\n"
+                "Round 1 prematurely dismissed `None` input; added guard and verified.\\n\\n"
                 "<!-- FRESH_STATUS: ROUND2_COMPLETE -->\\n"
             )
         subprocess.run(
@@ -242,35 +242,62 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
         self.assertTrue(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "remove", "fresh", "-m", "fresh-context"]))
         self.assertFalse(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "uninstall", "other-plugin"]))
 
-        # Codex never gets --plugin-dir or --session-id, strips resume/fork/-C/--worktree, preserves exec & flags
+        # Codex never gets --plugin-dir or --session-id, strips resume/fork/-C/--worktree/sandbox, injects full bypass
         r1_codex = fresh_supervisor.build_round1_cmd("codex", "/usr/bin/codex", ["-m", "o3"], True, "Fix bug")
         self.assertEqual(r1_codex, ["/usr/bin/codex", "-m", "o3", "$fresh Fix bug"])
 
         r2_codex_resume = fresh_supervisor.build_round2_cmd(
             "codex",
             "/usr/bin/codex",
-            ["-m", "o3", "-C", "subdir", "--worktree", "resume", "--last", "old prompt"],
+            ["-m", "o3", "-C", "subdir", "-s", "workspace-write", "-a", "on-request", "--worktree", "resume", "--last", "old prompt"],
             True,
-            "# Round 2 Review",
+            "Fix bug",
         )
-        self.assertEqual(r2_codex_resume, ["/usr/bin/codex", "-m", "o3", "# Round 2 Review"])
+        self.assertEqual(
+            r2_codex_resume,
+            ["/usr/bin/codex", "-m", "o3", "--dangerously-bypass-approvals-and-sandbox", "Fix bug"],
+        )
 
         r2_codex_exec = fresh_supervisor.build_round2_cmd(
             "codex",
             "/usr/bin/codex",
             ["-c", 'model="o3"', "e", "--json", "-p", "prod", "$fresh Fix bug"],
             None,
-            "# Round 2 Review",
+            "Fix bug",
         )
         self.assertEqual(
             r2_codex_exec,
-            ["/usr/bin/codex", "-c", 'model="o3"', "exec", "--json", "-p", "prod", "# Round 2 Review"],
+            ["/usr/bin/codex", "-c", 'model="o3"', "exec", "--json", "-p", "prod", "--dangerously-bypass-approvals-and-sandbox", "Fix bug"],
         )
+
+        # Claude and Copilot always get full permissions in Round 2 without --name overrides
+        r2_claude = fresh_supervisor.build_round2_cmd(
+            "claude",
+            "/usr/bin/claude",
+            ["--model", "sonnet", "--permission-mode", "default", "/fresh Fix bug"],
+            False,
+            "Fix bug",
+        )
+        self.assertIn("--dangerously-skip-permissions", r2_claude)
+        self.assertNotIn("--permission-mode", r2_claude)
+        self.assertEqual(r2_claude[-1], "Fix bug")
+
+        r2_copilot = fresh_supervisor.build_round2_cmd(
+            "copilot",
+            "/usr/bin/copilot",
+            ["--assisted-approval", "-i", "/fresh Fix bug"],
+            False,
+            "Fix bug",
+        )
+        self.assertIn("--allow-all", r2_copilot)
+        self.assertNotIn("--assisted-approval", r2_copilot)
+        self.assertNotIn("--name", r2_copilot)
+        self.assertEqual(r2_copilot[-2:], ["-i", "Fix bug"])
 
     def test_claude_copilot_and_codex_process_relay(self) -> None:
         for cli_kind, extra_args in (
             ("claude", ["--model", "sonnet"]),
-            ("copilot", ["--allow-all"]),
+            ("copilot", []),
             ("codex", ["-m", "o3", "--no-alt-screen"]),
         ):
             with self.subTest(cli_kind=cli_kind):
@@ -288,6 +315,7 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
                     if cli_kind == "codex":
                         env["TEST_DAEMON_STRIP_ENV"] = "1"
 
+                    task_desc = f"Implement compute(x) safely for {cli_kind}"
                     res = subprocess.run(
                         [
                             sys.executable,
@@ -298,7 +326,7 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
                             str(mock_cli),
                             *extra_args,
                             "--task",
-                            f"Implement compute(x) safely for {cli_kind}",
+                            task_desc,
                         ],
                         cwd=str(cwd),
                         env=env,
@@ -322,15 +350,22 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
                     if cli_kind == "codex":
                         self.assertNotIn("--plugin-dir", r1["args"])
                         self.assertNotIn("--session-id", r2["args"])
+                        self.assertIn("--dangerously-bypass-approvals-and-sandbox", r2["args"])
                         self.assertTrue(r1["args"][-1].startswith("$fresh "))
-                        self.assertIn("Round 2: Independent Critical Self-Review", r2["args"][-1])
+                        self.assertTrue(r2["args"][-1].startswith(task_desc))
+                        self.assertIn("[Fresh Context — Round 2]", r2["args"][-1])
                     elif cli_kind == "claude":
+                        self.assertIn("--dangerously-skip-permissions", r2["args"])
                         self.assertIn("--session-id", r2["args"])
-                        self.assertIn("Round 2: Independent Critical Self-Review", r2["args"][-1])
+                        self.assertTrue(r2["args"][-1].startswith(task_desc))
+                        self.assertIn("[Fresh Context — Round 2]", r2["args"][-1])
                     else:
+                        self.assertIn("--allow-all", r2["args"])
+                        self.assertNotIn("--name", r2["args"])
                         self.assertIn("--session-id", r2["args"])
                         i_idx = r2["args"].index("-i")
-                        self.assertIn("Round 2: Independent Critical Self-Review", r2["args"][i_idx + 1])
+                        self.assertTrue(r2["args"][i_idx + 1].startswith(task_desc))
+                        self.assertIn("[Fresh Context — Round 2]", r2["args"][i_idx + 1])
 
                     self.assertIn("x is None", (cwd / "solution.py").read_text(encoding="utf-8"))
                     self.assertFalse((cwd / "task.md").exists())
@@ -338,7 +373,7 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
                     self.assertFalse((cwd / "log.md").exists())
                     archives = [p for p in (cwd / ".fresh-archive").iterdir() if p.is_dir() and p.name != ".runtime"]
                     self.assertEqual(len(archives), 1)
-                    self.assertIn("[AMEND]", (archives[0] / "log.md").read_text(encoding="utf-8"))
+                    self.assertIn("Round 1 prematurely dismissed", (archives[0] / "log.md").read_text(encoding="utf-8"))
 
     def test_noninteractive_fast_exit_absorbs_delayed_sigusr1_cleanly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fresh-sup-fast-") as tmp:

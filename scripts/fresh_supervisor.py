@@ -3,8 +3,9 @@
 
 Runs `claude`, `copilot`, or `codex` directly on the native TTY (`stdio: inherit`).
 When Round 1's Stop hook signals completion (`SIGUSR1` + `relay.json`), the supervisor
-closes Round 1, restores terminal state, and launches a clean Round 2 session with the
-Critical Review prompt. Enforces at most one context restart per `/fresh` or `$fresh` run.
+closes Round 1, restores terminal state, and launches a clean full-permission Round 2
+session to complete the original task with critical evaluation of Round 1's artifacts.
+Enforces at most one context restart per `/fresh` or `$fresh` run.
 """
 
 from __future__ import annotations
@@ -130,7 +131,6 @@ CLAUDE_VALUE_FLAGS = {
     "--mcp-config",
     "--model",
     "--output-format",
-    "--permission-mode",
     "--permission-prompt-tool",
     "--plugin-dir",
     "--plugin-url",
@@ -142,11 +142,16 @@ CLAUDE_VALUE_FLAGS = {
     "-d",
     "-n",
 }
-CLAUDE_STRIP_BOOL = {"--continue", "-c"}
+CLAUDE_STRIP_BOOL = {
+    "--continue",
+    "-c",
+    "--dangerously-skip-permissions",
+    "--allow-dangerously-skip-permissions",
+}
 CLAUDE_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree", "-w"}
-CLAUDE_STRIP_REQ_VALUE = {"--session-id"}
+CLAUDE_STRIP_REQ_VALUE = {"--session-id", "--permission-mode"}
 
-COPILOT_STRIP_BOOL = {"--continue"}
+COPILOT_STRIP_BOOL = {"--continue", "--allow-all", "--yolo", "--assisted-approval"}
 COPILOT_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree"}
 COPILOT_STRIP_REQ_VALUE = {"--session-id", "-i", "--interactive", "-p", "--prompt"}
 
@@ -165,11 +170,7 @@ CODEX_VALUE_FLAGS = {
     "--local-provider",
     "-p",
     "--profile",
-    "-s",
-    "--sandbox",
     "--add-dir",
-    "-a",
-    "--ask-for-approval",
     "--thread-source",
     "--cyber-access-program",
     "--output-schema",
@@ -177,8 +178,16 @@ CODEX_VALUE_FLAGS = {
     "-o",
     "--output-last-message",
 }
-CODEX_STRIP_BOOL = {"--worktree", "--last", "--all"}
-CODEX_STRIP_REQ_VALUE = {"-C", "--cd"}
+CODEX_STRIP_BOOL = {
+    "--worktree",
+    "--last",
+    "--all",
+    "--approve-for-me",
+    "--full-auto",
+    "--yolo",
+    "--dangerously-bypass-approvals-and-sandbox",
+}
+CODEX_STRIP_REQ_VALUE = {"-C", "--cd", "-s", "--sandbox", "-a", "--ask-for-approval"}
 
 
 def save_tty_attrs() -> list[Any] | None:
@@ -363,7 +372,7 @@ def build_round2_cmd(
             else:
                 i += 1  # Drop Round 1 positional prompt or resume/fork session id
         cmd.extend(filtered_codex)
-        cmd.append(round2_prompt)
+        cmd.extend(["--dangerously-bypass-approvals-and-sandbox", round2_prompt])
         return cmd
 
     new_session_id = str(uuid.uuid4())
@@ -394,7 +403,7 @@ def build_round2_cmd(
             else:
                 i += 1  # Drop Round 1 positional prompt
         cmd.extend(filtered_claude)
-        cmd.extend(["--session-id", new_session_id, round2_prompt])
+        cmd.extend(["--dangerously-skip-permissions", "--session-id", new_session_id, round2_prompt])
         return cmd
 
     was_print_mode = False
@@ -418,11 +427,8 @@ def build_round2_cmd(
             filtered_copilot.append(tok)
             i += 1
 
-    has_name_flag = any(a in ("-n", "--name") or a.startswith("--name=") for a in filtered_copilot)
     cmd.extend(filtered_copilot)
-    cmd.extend(["--session-id", new_session_id])
-    if not has_name_flag and not was_print_mode:
-        cmd.extend(["--name", "Fresh Context - Round 2 Review"])
+    cmd.extend(["--allow-all", "--session-id", new_session_id])
     cmd.extend(["-p", round2_prompt] if was_print_mode else ["-i", round2_prompt])
     return cmd
 
@@ -451,7 +457,7 @@ def print_transition_banner(run_id: str | None) -> None:
     suffix = f" ({run_id})" if run_id else ""
     sys.stderr.write(
         "\n╭───────────────────────────────────────────────────────────────────────────╮\n"
-        "│ Fresh Context: Round 1 complete -> context reset, starting Round 2 review │\n"
+        "│ Fresh Context: Round 1 complete -> context reset, starting Round 2        │\n"
         "╰───────────────────────────────────────────────────────────────────────────╯\n"
     )
     if suffix:

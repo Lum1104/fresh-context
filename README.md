@@ -38,10 +38,11 @@ Round 1: Exploration & Execution
       - ./draft.md : Problem analysis, candidate hypotheses, exploration plan, and expected solution
       - ./log.md   : Executed commands, experimental results, code edits, and objective evidence for rejected directions
    │
-   ▼ Round 1 finishes -> Stop hook closes Session 1, launches a fresh Session 2, and resubmits the task
-Round 2: Independent Review in a Fresh Context
+   ▼ Round 1 finishes -> Stop hook closes Session 1, launches a fresh Session 2 (full permissions), and resubmits the task
+Round 2: Fresh Context Execution & Critical Evaluation
+  • Re-receives the original task in a clean session with full permissions
   • Reads ./task.md and source/diff first to form an independent view before reading ./draft.md
-  • Critically audits ./log.md and ./draft.md, re-runs verification, and may overturn Round 1 and roll back
+  • Critically evaluates ./log.md and ./draft.md, re-runs verification, and continues, fixes, or overturns Round 1 to complete the task
   • Finishes normally and archives the three root files into .fresh-archive/
 ```
 

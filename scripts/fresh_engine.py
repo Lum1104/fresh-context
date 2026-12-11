@@ -391,7 +391,7 @@ def validate_round1_artifacts(cwd: Path) -> list[str]:
     return issues
 
 
-def build_critical_review_prompt(cwd: Path, state: dict[str, Any]) -> str:
+def build_round2_prompt(cwd: Path, state: dict[str, Any]) -> str:
     task_text = state.get("task_text", "").strip()
     if not task_text and (cwd / "task.md").is_file():
         task_text = (cwd / "task.md").read_text(encoding="utf-8").strip()
@@ -399,38 +399,27 @@ def build_critical_review_prompt(cwd: Path, state: dict[str, Any]) -> str:
     baseline_ref = (state.get("git_baseline") or {}).get("baseline_ref")
     engine_py = str(Path(__file__).resolve())
     git_lines = [
-        f'- Inspect all Round 1 changes against the initial baseline: `python3 -B "{engine_py}" diff-baseline`',
-        f'- Revert Round 1 code changes back to the initial baseline (preserving pre-existing uncommitted user edits and the three root files): `python3 -B "{engine_py}" restore-baseline --confirm`',
+        f'- Inspect Round 1 changes against initial baseline: `python3 -B "{engine_py}" diff-baseline`',
+        f'- Roll back Round 1 code changes to initial baseline (preserves pre-existing uncommitted user edits and the three root files): `python3 -B "{engine_py}" restore-baseline --confirm`',
     ]
     if baseline_ref:
         git_lines.insert(0, f"- Pre-Round-1 Git baseline ref: `{baseline_ref}`")
-    git_hints = "\n".join(git_lines)
+    git_hints = "\n".join(f"   {line}" for line in git_lines)
 
     return (
-        "# [Fresh Context — Round 2: Independent Critical Self-Review]\n\n"
-        "You are now in a **clean, reset context window (Round 2)**. A previous agent completed Round 1 on the task below "
-        "and left `./task.md`, `./draft.md`, `./log.md`, and workspace changes in the current directory.\n\n"
-        "## Original Task\n\n"
         f"{task_text}\n\n"
         "---\n\n"
-        "## Review Protocol (Follow Strictly in Order)\n\n"
-        "### Step 1: Independent Grounding (Do NOT Read `draft.md` Yet)\n"
-        "1. **Read `./task.md` ONLY**, then inspect the relevant source files and current workspace diff directly. **Do NOT read `./draft.md` or `./log.md` yet** so Round 1's framing does not bias your judgment.\n"
-        "2. Form your own view of the true acceptance criteria, edge cases, and most plausible root cause or solution path.\n\n"
-        "### Step 2: Adversarial Audit of Evidence & Hypotheses\n"
-        "Read **`./log.md` (executed actions and outputs)** first, then **`./draft.md` (Round 1 hypotheses and plan)**, checking:\n"
-        "1. **Prematurely rejected directions**: Is every rejected hypothesis in `./log.md` backed by concrete command output? Re-test any direction dismissed due to a typo, unready environment, or untested assumption.\n"
-        "2. **Symptom patching vs. root-cause fix**: Did Round 1 merely add a narrow special case, swallow an error, weaken test assertions, or miss constraints in `./task.md`?\n"
-        "3. **Independent verification**: Do not take claims in `./log.md` on faith — re-run key tests and reproduction commands yourself.\n\n"
-        "### Step 3: Verdict & Action\n"
-        "Append a `## Round 2 Critical Review` section to `./log.md`, state one verdict below, and execute it:\n"
-        "- **`[ACCEPT & HARDEN]`**: Approach and implementation are sound -> add missing edge-case checks or cleanup.\n"
-        "- **`[AMEND]`**: Core direction is sound but incomplete or flawed -> fix the defects and re-verify.\n"
-        "- **`[OVERTURN & PIVOT]`**: Core hypothesis is wrong or stuck in a dead end -> restore the initial baseline, implement your independent design, and verify end-to-end.\n\n"
-        "### Baseline Diff & Rollback Commands\n"
-        f"{git_hints}\n\n"
-        "### Step 4: Sign-Off\n"
-        "Record your final change summary and verification results under `## Round 2 Critical Review` in `./log.md`, "
+        "[Fresh Context — Round 2]\n"
+        "You are completing the task above as an autonomous agent in a clean context window. "
+        "A previous Round 1 attempt ran in this workspace and left `./task.md`, `./draft.md`, `./log.md`, and any workspace changes on disk.\n\n"
+        "1. **Understand the task independently first**: Read `./task.md` and inspect the relevant codebase and workspace state directly **before** reading `./draft.md` or `./log.md`, so Round 1's framing does not anchor your reasoning.\n"
+        "2. **Critically evaluate Round 1's work**: Read `./log.md` and `./draft.md`. Re-assess prior hypotheses, experiments, and conclusions with critical thinking:\n"
+        "   - Re-run tests, reproductions, and verification commands yourself rather than trusting prior claims.\n"
+        "   - Question any candidate direction dismissed in `./log.md` without concrete command/output evidence.\n"
+        "   - Check whether Round 1 truly solved the root problem, prematurely declared completion, or stopped at a suboptimal solution.\n"
+        "3. **Deliver the complete solution**: Continue, fix, optimize, or completely overturn Round 1's approach and finish implementing the task end-to-end.\n"
+        f"{git_hints}\n"
+        "4. **Finish**: Record Round 2's evaluation, actions, and verification results under `## Round 2` in `./log.md`, "
         "append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` at the end of `./log.md`, and finish normally "
         "(the three root files will be archived into `.fresh-archive/` automatically)."
     )
@@ -725,7 +714,7 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
         if int(state.get("round", 1)) == 2 and not state.get("round2_prompt_delivered"):
             state["round2_prompt_delivered"] = True
             save_state(cwd, state)
-            if "Fresh Context — Round 2" not in prompt:
+            if "[Fresh Context — Round 2]" not in prompt:
                 prompt_file = state.get("round2_prompt_file")
                 if prompt_file and Path(prompt_file).is_file():
                     r2_text = Path(prompt_file).read_text(encoding="utf-8").strip()
@@ -794,9 +783,9 @@ def handle_hook_stop(payload: dict[str, Any]) -> int:
 
         if issues and log_path.is_file():
             with log_path.open("a", encoding="utf-8") as fh:
-                fh.write("\n\n> [Fresh Context Note]: Max reminders reached; proceeding to Round 2 review.\n")
+                fh.write("\n\n> [Fresh Context Note]: Max reminders reached; proceeding to Round 2.\n")
 
-        round2_prompt = build_critical_review_prompt(cwd, state)
+        round2_prompt = build_round2_prompt(cwd, state)
         state["round"] = 2
         state["round1_completed_at"] = iso_now()
         if session_id:
@@ -811,9 +800,8 @@ def handle_hook_stop(payload: dict[str, Any]) -> int:
             state["round2_gate_retries"] = r2_retries + 1
             save_state(cwd, state)
             reason = (
-                "Fresh Context Round 2 sign-off check: record your verdict "
-                "(`[ACCEPT & HARDEN]` / `[AMEND]` / `[OVERTURN & PIVOT]`) and verification results under "
-                "`## Round 2 Critical Review` in `./log.md`, then append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` "
+                "Fresh Context Round 2 check: record Round 2's evaluation, actions, and verification results "
+                "under `## Round 2` in `./log.md`, then append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` "
                 "at the end of `./log.md` before finishing (or `<!-- FRESH_STATUS: WAITING_FOR_USER -->` if awaiting user input)."
             )
             print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))

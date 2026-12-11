@@ -193,8 +193,9 @@ class FreshEngineTest(unittest.TestCase):
             self.assertEqual(st_r2["state"]["round"], 2)
             prompt_file = Path(st_r2["state"]["round2_prompt_file"])
             prompt_txt = prompt_file.read_text(encoding="utf-8")
-            self.assertIn("Round 2: Independent Critical Self-Review", prompt_txt)
-            self.assertIn("[OVERTURN & PIVOT]", prompt_txt)
+            self.assertTrue(prompt_txt.startswith("Fix add() bug in main.py and add tests"))
+            self.assertIn("[Fresh Context — Round 2]", prompt_txt)
+            self.assertIn("restore-baseline --confirm", prompt_txt)
 
             # 6. Round 2 Stop without ROUND2_COMPLETE reminds once, then archives on ROUND2_COMPLETE
             r2_remind = run_engine(
@@ -207,8 +208,8 @@ class FreshEngineTest(unittest.TestCase):
 
             with (cwd / "log.md").open("a", encoding="utf-8") as fh:
                 fh.write(
-                    "\n## Round 2 Critical Review\n"
-                    "Verdict: `[ACCEPT & HARDEN]` — verified fix and negative numbers.\n\n"
+                    "\n## Round 2\n"
+                    "Independently verified parser fix and negative integer edge cases.\n\n"
                     "<!-- FRESH_STATUS: ROUND2_COMPLETE -->\n"
                 )
 
