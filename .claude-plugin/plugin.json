@@ -1,0 +1,17 @@
+{
+  "name": "fresh",
+  "version": "0.1.0",
+  "description": "Fresh Context: two-round context reset and critical self-review plugin for Claude Code, GitHub Copilot CLI, and OpenAI Codex CLI.",
+  "author": {
+    "name": "Fresh Context Contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "fresh-context",
+    "context-reset",
+    "self-review",
+    "critical-thinking",
+    "de-anchoring",
+    "coding-agent"
+  ]
+}

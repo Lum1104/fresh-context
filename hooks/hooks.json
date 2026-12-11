@@ -1,0 +1,27 @@
+{
+  "description": "Fresh Context lifecycle hooks for /fresh initialization, Round 1/2 Stop gatekeeping, single context reset, and archiving",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/fresh_engine.py\" hook user-prompt-submit",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/fresh_engine.py\" hook stop",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
