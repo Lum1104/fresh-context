@@ -1,5 +1,5 @@
 {
-  "description": "Fresh Context lifecycle hooks for /fresh initialization, Round 1/2 Stop gatekeeping, single context reset, and archiving",
+  "description": "Fresh Context lifecycle hooks",
   "hooks": {
     "UserPromptSubmit": [
       {

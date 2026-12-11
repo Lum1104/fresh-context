@@ -158,7 +158,7 @@ class FreshEngineTest(unittest.TestCase):
                 self.assertEqual(block_json["decision"], "block")
                 self.assertIn("draft.md", block_json["reason"])
 
-                # 5. Populate substantive Round 1 draft.md and log.md + ROUND1_COMPLETE
+                # 5. Populate substantive Round 1 draft.md and log.md + DONE
                 (cwd / "draft.md").write_text(
                     "<!-- FRESH_CONTEXT_ARTIFACT: v1 -->\n"
                     "# Draft\n\n## Analysis\n`add` subtracts instead of adding.\n"
@@ -171,7 +171,7 @@ class FreshEngineTest(unittest.TestCase):
                     "# Log\n\n## Actions\n1. Inspected `main.py` line 2.\n"
                     "2. Updated `return a - b` -> `return a + b`.\n"
                     "3. Verified `python3 -c 'import main; assert main.add(2, 3) == 5'` passed.\n\n"
-                    "<!-- FRESH_STATUS: ROUND1_COMPLETE -->\n",
+                    "<!-- FRESH_STATUS: DONE -->\n",
                     encoding="utf-8",
                 )
 
@@ -191,13 +191,17 @@ class FreshEngineTest(unittest.TestCase):
 
             st_r2 = json.loads(run_engine(["status", "--cwd", str(cwd)], cwd).stdout)
             self.assertEqual(st_r2["state"]["round"], 2)
+            # Round 1's DONE must be reset to IN_PROGRESS so Session 2 must sign off with its own DONE
+            self.assertEqual(st_r2["log_status"], "IN_PROGRESS")
             prompt_file = Path(st_r2["state"]["round2_prompt_file"])
             prompt_txt = prompt_file.read_text(encoding="utf-8")
             self.assertTrue(prompt_txt.startswith("Fix add() bug in main.py and add tests"))
             self.assertIn("Complete the task in `./task.md`.", prompt_txt)
             self.assertIn("restore-baseline --confirm", prompt_txt)
+            self.assertNotIn("Round 1", prompt_txt)
+            self.assertNotIn("Round 2", prompt_txt)
 
-            # 6. Round 2 Stop without ROUND2_COMPLETE reminds once, then archives on ROUND2_COMPLETE
+            # 6. Round 2 Stop without DONE reminds once, then archives on DONE
             r2_remind = run_engine(
                 ["hook", "stop"],
                 cwd,
@@ -208,9 +212,9 @@ class FreshEngineTest(unittest.TestCase):
 
             with (cwd / "log.md").open("a", encoding="utf-8") as fh:
                 fh.write(
-                    "\n## Round 2\n"
+                    "\n## Verification\n"
                     "Independently verified parser fix and negative integer edge cases.\n\n"
-                    "<!-- FRESH_STATUS: ROUND2_COMPLETE -->\n"
+                    "<!-- FRESH_STATUS: DONE -->\n"
                 )
 
             r2_finish = run_engine(

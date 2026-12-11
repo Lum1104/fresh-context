@@ -1,6 +1,6 @@
 # Fresh Context Root File Specifications (`task.md`, `draft.md`, `log.md`)
 
-All three files reside in the **project root directory** during Round 1 and Round 2, and are automatically archived into `.fresh-archive/<run-id>/` when Round 2 completes.
+All three files reside in the **project root directory** during active execution and are automatically archived into `.fresh-archive/<run-id>/` upon completion.
 
 Always retain `<!-- FRESH_CONTEXT_ARTIFACT: v1 -->` on line 1 of each file so Fresh Context distinguishes managed artifacts from pre-existing user files.
 
@@ -66,12 +66,11 @@ Always retain `<!-- FRESH_CONTEXT_ARTIFACT: v1 -->` on line 1 of each file so Fr
 
 - Test/build commands executed and exact pass/fail counts.
 
-<!-- FRESH_STATUS: ROUND1_COMPLETE -->
+<!-- FRESH_STATUS: DONE -->
 ```
 
 ### Valid `FRESH_STATUS` Trailers (last occurrence in `./log.md` wins)
 
 - `<!-- FRESH_STATUS: IN_PROGRESS -->` — active work in progress
-- `<!-- FRESH_STATUS: WAITING_FOR_USER -->` — pausing to await user answer without triggering context reset
-- `<!-- FRESH_STATUS: ROUND1_COMPLETE -->` — Round 1 finished; ready for single context reset into Round 2
-- `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` — Round 2 critical review & verification finished; triggers automatic `.fresh-archive/` cleanup
+- `<!-- FRESH_STATUS: WAITING_FOR_USER -->` — pausing to await user answer
+- `<!-- FRESH_STATUS: DONE -->` — task completed and verified

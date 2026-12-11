@@ -4,14 +4,14 @@
     "name": "Fresh Context Contributors"
   },
   "metadata": {
-    "description": "Context reset and de-anchored critical self-review plugin for Coding Agents",
+    "description": "Structured task execution and workspace state plugin for Coding Agents",
     "version": "0.1.0"
   },
   "plugins": [
     {
       "name": "fresh",
       "source": "./",
-      "description": "Two-round context reset and critical self-review workflow (/fresh or $fresh) maintaining task.md, draft.md, and log.md.",
+      "description": "Structured task execution workflow (/fresh or $fresh) maintaining task.md, draft.md, and log.md.",
       "version": "0.1.0",
       "license": "MIT",
       "keywords": [

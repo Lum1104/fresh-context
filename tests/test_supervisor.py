@@ -94,7 +94,7 @@ MOCK_CLI_SOURCE = textwrap.dedent(
             "# Log\\n\\n## Actions\\n1. Created `solution.py`.\\n"
             "2. Tested `compute(3) == 6`.\\n"
             "3. Skipped `None` check assuming caller validates.\\n\\n"
-            "<!-- FRESH_STATUS: ROUND1_COMPLETE -->\\n",
+            "<!-- FRESH_STATUS: DONE -->\\n",
             encoding="utf-8",
         )
         subprocess.run(
@@ -122,9 +122,9 @@ MOCK_CLI_SOURCE = textwrap.dedent(
         )
         with (cwd / "log.md").open("a", encoding="utf-8") as fh:
             fh.write(
-                "\\n## Round 2\\n"
+                "\\n## Verification\\n"
                 "Round 1 prematurely dismissed `None` input; added guard and verified.\\n\\n"
-                "<!-- FRESH_STATUS: ROUND2_COMPLETE -->\\n"
+                "<!-- FRESH_STATUS: DONE -->\\n"
             )
         subprocess.run(
             [sys.executable, "-B", engine, "hook", "stop"],

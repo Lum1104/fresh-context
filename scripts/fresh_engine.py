@@ -27,20 +27,25 @@ ARCHIVE_DIR_NAME = ".fresh-archive"
 RUNTIME_SUBDIR = ".runtime"
 
 STATUS_COMMENT_RE = re.compile(
-    r"<!--\s*FRESH_STATUS:\s*(IN_PROGRESS|WAITING_FOR_USER|ROUND1_COMPLETE|ROUND2_COMPLETE)\s*-->",
+    r"<!--\s*FRESH_STATUS:\s*(IN_PROGRESS|WAITING_FOR_USER|DONE)\s*-->",
     re.IGNORECASE,
 )
 FRESH_PROMPT_RE = re.compile(
     r"^\s*(?:/fresh(?::fresh)?|\$fresh(?::fresh)?|\[\$fresh(?::fresh)?\]\([^)]+\))(?:\s+(.*))?\s*$",
     re.DOTALL,
 )
+COPILOT_SKILL_FRESH_RE = re.compile(
+    r'<skill-context\s+name="fresh">.*?Task request:\s*\n\n(.*?)\n\n---',
+    re.DOTALL,
+)
 FRESH_CLEAN_PROMPT_RE = re.compile(
-    r"^\s*(?:/(?:fresh:clean|fresh-clean)|\$(?:fresh:clean|clean)|\[\$(?:fresh:clean|clean)\]\([^)]+\))(?:\s+.*)?\s*$",
+    r"^\s*(?:/(?:fresh:clean|fresh-clean)|\$(?:fresh:clean|clean)|\[\$(?:fresh:clean|clean)\]\([^)]+\))(?:\s+.*)?\s*$"
+    r'|<skill-context\s+name="(?:fresh:)?clean">',
     re.DOTALL,
 )
 
-DRAFT_SCAFFOLD_SENTINEL = "<!-- REPLACE_WITH_ROUND1_ANALYSIS -->"
-LOG_SCAFFOLD_SENTINEL = "<!-- REPLACE_WITH_ROUND1_ACTIONS -->"
+DRAFT_SCAFFOLD_SENTINEL = "<!-- REPLACE_WITH_PROBLEM_ANALYSIS -->"
+LOG_SCAFFOLD_SENTINEL = "<!-- REPLACE_WITH_EXECUTION_LOG -->"
 
 MAX_ROUND1_GATE_RETRIES = 2
 MAX_ROUND2_GATE_RETRIES = 1
@@ -328,7 +333,7 @@ def extract_status(log_text: str) -> str:
 
 def set_log_status(cwd: Path, new_status: str) -> None:
     marker = new_status.upper()
-    if marker not in {"IN_PROGRESS", "WAITING_FOR_USER", "ROUND1_COMPLETE", "ROUND2_COMPLETE"}:
+    if marker not in {"IN_PROGRESS", "WAITING_FOR_USER", "DONE"}:
         raise ValueError(f"Unsupported status: {new_status}")
 
     log_path = cwd / "log.md"
@@ -381,10 +386,10 @@ def validate_round1_artifacts(cwd: Path) -> list[str]:
                 "Remove placeholder comments and record executed commands, key outputs, and code changes."
             )
         status = extract_status(log_text)
-        if status != "ROUND1_COMPLETE":
+        if status != "DONE":
             issues.append(
-                f"`./log.md` status is `{status}` instead of `ROUND1_COMPLETE`. Append "
-                "`<!-- FRESH_STATUS: ROUND1_COMPLETE -->` when Round 1 is finished, or "
+                f"`./log.md` status is `{status}` instead of `DONE`. Append "
+                "`<!-- FRESH_STATUS: DONE -->` when the task is completely finished and verified, or "
                 "`<!-- FRESH_STATUS: WAITING_FOR_USER -->` when waiting for a user reply."
             )
 
@@ -398,13 +403,13 @@ def build_round2_prompt(cwd: Path, state: dict[str, Any]) -> str:
     return (
         f"{header}"
         "Complete the task in `./task.md`.\n\n"
-        "A previous attempt already ran in this workspace and left `./draft.md`, `./log.md`, and any code changes. "
+        "Earlier work in this workspace left `./draft.md`, `./log.md`, and any code changes. "
         "Understand `./task.md` on your own first, then examine `./draft.md`, `./log.md`, and existing changes critically — "
         "re-verify claims yourself rather than taking prior hypotheses, experiments, or conclusions at face value, "
-        "and feel free to build on, fix, or overturn the previous approach "
+        "and feel free to build on, fix, or overturn the earlier approach "
         f'(`python3 -B "{engine_py}" diff-baseline` to view prior changes, '
         f'`python3 -B "{engine_py}" restore-baseline --confirm` to roll them back).\n\n'
-        "Update `./log.md` with your work and append `<!-- FRESH_STATUS: ROUND2_COMPLETE -->` at the end of `./log.md` when finished."
+        "Update `./log.md` with your work and append `<!-- FRESH_STATUS: DONE -->` at the end of `./log.md` when finished."
     )
 
 
@@ -539,7 +544,7 @@ def diff_against_baseline(cwd: Path) -> str:
     else:
         parts.append("=== Tracked Changes ===\n(Unborn HEAD at baseline; inspect git status)")
 
-    parts.append("\n=== New Untracked Files Created Since Round 1 Start ===")
+    parts.append("\n=== New Untracked Files Created Since Baseline ===")
     parts.append("\n".join(f"  + {p}" for p in current_untracked) if current_untracked else "(none)")
     return "\n".join(parts) + "\n"
 
@@ -640,15 +645,17 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = str(payload.get("prompt") or payload.get("userPrompt") or "")
     session_id = payload.get("session_id") or payload.get("sessionId")
 
-    if FRESH_CLEAN_PROMPT_RE.match(prompt):
+    if FRESH_CLEAN_PROMPT_RE.search(prompt):
         state = load_state(cwd)
         if state.get("active") or any((cwd / f).exists() for f in ARTIFACT_FILES):
             archive_and_finish(cwd, state, reason="cleaned")
         return 0
 
-    m = FRESH_PROMPT_RE.match(prompt)
+    m = FRESH_PROMPT_RE.match(prompt) or COPILOT_SKILL_FRESH_RE.search(prompt)
     if m:
         task_arg = (m.group(1) or "").strip()
+        if task_arg == "$ARGUMENTS":
+            task_arg = ""
         env_info = check_env_status(cwd=cwd)
         if not env_info["supervised"]:
             rc_file = env_info["rc_file"]
@@ -697,7 +704,7 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
         if int(state.get("round", 1)) == 2 and not state.get("round2_prompt_delivered"):
             state["round2_prompt_delivered"] = True
             save_state(cwd, state)
-            if "ROUND2_COMPLETE" not in prompt:
+            if "restore-baseline --confirm" not in prompt:
                 prompt_file = state.get("round2_prompt_file")
                 if prompt_file and Path(prompt_file).is_file():
                     r2_text = Path(prompt_file).read_text(encoding="utf-8").strip()
@@ -755,18 +762,17 @@ def handle_hook_stop(payload: dict[str, Any]) -> int:
             save_state(cwd, state)
             bullets = "\n".join(f"- {item}" for item in issues)
             reason = (
-                "Fresh Context Round 1 artifact check failed; cannot finish Round 1 yet:\n"
+                "Workspace artifact check failed; cannot finish yet:\n"
                 f"{bullets}\n\n"
                 "Update `./task.md`, `./draft.md`, and `./log.md` in the project root and append "
-                "`<!-- FRESH_STATUS: ROUND1_COMPLETE -->` to `./log.md` before finishing, or append "
+                "`<!-- FRESH_STATUS: DONE -->` to `./log.md` when the task is complete, or append "
                 "`<!-- FRESH_STATUS: WAITING_FOR_USER -->` if you are waiting for user clarification."
             )
             print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
             return 0
 
-        if issues and log_path.is_file():
-            with log_path.open("a", encoding="utf-8") as fh:
-                fh.write("\n\n> [Fresh Context Note]: Max reminders reached; proceeding to Round 2.\n")
+        if log_path.is_file():
+            set_log_status(cwd, "IN_PROGRESS")
 
         round2_prompt = build_round2_prompt(cwd, state)
         state["round"] = 2
@@ -779,12 +785,12 @@ def handle_hook_stop(payload: dict[str, Any]) -> int:
 
     if current_round == 2:
         r2_retries = int(state.get("round2_gate_retries", 0))
-        if status != "ROUND2_COMPLETE" and r2_retries < MAX_ROUND2_GATE_RETRIES:
+        if status != "DONE" and r2_retries < MAX_ROUND2_GATE_RETRIES:
             state["round2_gate_retries"] = r2_retries + 1
             save_state(cwd, state)
             reason = (
-                "Update `./log.md` with your Round 2 work and verification results, then append "
-                "`<!-- FRESH_STATUS: ROUND2_COMPLETE -->` at the end of `./log.md` before finishing "
+                "Update `./log.md` with your work and verification results, then append "
+                "`<!-- FRESH_STATUS: DONE -->` at the end of `./log.md` before finishing "
                 "(or `<!-- FRESH_STATUS: WAITING_FOR_USER -->` if awaiting user input)."
             )
             print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
@@ -803,22 +809,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_hook = sub.add_parser("hook", help="Execute a lifecycle hook handler reading JSON from stdin")
     p_hook.add_argument("event", choices=["user-prompt-submit", "stop"])
 
-    p_init = sub.add_parser("init", help="Initialize Round 1 Fresh Context state and root files")
+    p_init = sub.add_parser("init", help="Initialize workspace state and root files")
     p_init.add_argument("task", help="Verbatim user task description")
     p_init.add_argument("--cwd", default=None)
     p_init.add_argument("--force", action="store_true")
 
-    p_status = sub.add_parser("status", help="Inspect current Fresh Context state for workspace")
+    p_status = sub.add_parser("status", help="Inspect current workspace state")
     p_status.add_argument("--cwd", default=None)
 
     p_set = sub.add_parser("set-status", help="Update FRESH_STATUS marker in ./log.md")
-    p_set.add_argument("marker", choices=["IN_PROGRESS", "WAITING_FOR_USER", "ROUND1_COMPLETE", "ROUND2_COMPLETE"])
+    p_set.add_argument("marker", choices=["IN_PROGRESS", "WAITING_FOR_USER", "DONE"])
     p_set.add_argument("--cwd", default=None)
 
-    p_diff = sub.add_parser("diff-baseline", help="Show workspace changes since Round 1 Git baseline")
+    p_diff = sub.add_parser("diff-baseline", help="Show workspace changes since initial Git baseline")
     p_diff.add_argument("--cwd", default=None)
 
-    p_restore = sub.add_parser("restore-baseline", help="Restore tracked/untracked workspace to Round 1 baseline")
+    p_restore = sub.add_parser("restore-baseline", help="Restore tracked/untracked workspace to initial baseline")
     p_restore.add_argument("--cwd", default=None)
     p_restore.add_argument("--confirm", action="store_true", required=True)
 
@@ -839,7 +845,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "init":
         st = init_round1(cwd, args.task, force=args.force)
-        print(json.dumps({"ok": True, "run_id": st["run_id"], "round": st["round"], "git_baseline": st["git_baseline"]}, ensure_ascii=False, indent=2))
+        print(json.dumps({"ok": True, "run_id": st["run_id"], "git_baseline": st["git_baseline"]}, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "status":
