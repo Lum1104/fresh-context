@@ -2,59 +2,58 @@
 
 English | [中文](README_zh.md)
 
-A context-reset and critical self-review plugin for **Claude Code**, **GitHub Copilot CLI**, and **OpenAI Codex CLI**.
+> Give coding agents a fresh context to rethink assumptions, verify their work, and improve the solution.
+>
+> After the first pass finishes, Fresh Context automatically starts a clean session with the original request and the existing workspace. The agent develops its own understanding, checks the earlier results, and can revise or replace the approach.
 
-Core idea: **Preserve workspace progress and objective evidence on disk, wipe the agent's conversation context, and run two independent exploration passes to eliminate anchoring bias from early flawed assumptions.**
+Supports **Claude Code** (`claude`), **GitHub Copilot CLI** (`copilot`), and **OpenAI Codex CLI** (`codex`).
 
----
-
-## Benchmark Results (FAIBench)
-
-Evaluated on [**FAIBench**](https://arxiv.org/abs/2609.10226) (DeepSeek Flash, A100 80GB):
-
-| Mechanism | Tasks | Before | After | Gain |
-| :--- | :---: | ---: | ---: | ---: |
-| Replace `compact` with `clear` (retain workspace records, reset context) | 4 | 63.78 | 66.16 | **+2.37** |
-| Add critical self-review prompt after `clear` | 8 | 69.28 | 72.65 | **+3.37** |
-
-On a representative task (SSD kernel optimization), switching from `compact` to `clear` enabled Round 2 to uncover residual duplicate computation and CPU launch overhead, raising speedup from `377.5x` to `2587x` and the final score from **48.23** to **63.96 (+15.73)**.
+On [**FAIBench**](https://arxiv.org/abs/2609.10226), resetting context for an independent second pass improved overall scores by **+3.37** and pushed an SSD kernel optimization task from `377.5x` to **`2587x`** speedup (**+15.73** points) — [see Results](#results).
 
 ---
 
-## How It Works
+## Why a Fresh Context
 
-During long tasks, coding agents often get anchored to early faulty hypotheses or abandon valid directions after a single noisy error; even after context compaction, mistaken conclusions remain in the summary and continue steering later decisions.
+During multi-step tasks, coding agents often keep patching around an early flawed judgment, or abandon a promising direction after a single noisy failure. Built-in context compaction (`compact`) does not fix this: mistaken conclusions survive inside the summary and continue steering later edits.
 
-Fresh Context enforces a fixed two-round workflow with a single context reset:
+Fresh Context arranges an explicit second look once the task finishes. Code changes and experimental records remain on disk, while conversation history is wiped so early hypotheses and conclusions have to stand up to independent verification.
+
+---
+
+## How the Loop Works
+
+Each `/fresh` (or `$fresh`) run executes a fixed **two-round workflow** with **one context reset**:
 
 ```text
-User input: /fresh <task>  ($fresh <task> in Codex)
+/fresh <task>  ($fresh <task> in Codex)
    │
    ▼
-Round 1: Exploration & Execution
-  • Captures a non-invasive pre-run Git snapshot (leaves uncommitted user work untouched)
-  • Maintains three files in the project root:
-      - ./task.md  : Verbatim original task and constraints
-      - ./draft.md : Problem analysis, candidate hypotheses, exploration plan, and expected solution
-      - ./log.md   : Executed commands, experimental results, code edits, and objective evidence for rejected directions
-   │
-   ▼ Round 1 finishes -> Stop hook closes Session 1, launches a fresh Session 2 (full permissions), and resubmits the task
-Round 2: Fresh Context Execution & Critical Evaluation
-  • Re-receives the original task in a clean session with full permissions
-  • Reads ./task.md and source/diff first to form an independent view before reading ./draft.md
-  • Critically evaluates ./log.md and ./draft.md, re-runs verification, and continues, fixes, or overturns Round 1 to complete the task
-  • Finishes normally and archives the three root files into .fresh-archive/
+1. Execute Task (Session 1)
+   │  Solves the task, captures a non-invasive pre-run Git snapshot,
+   │  and logs hypotheses, commands, and experimental outputs on disk.
+   ▼
+2. Reset Context
+   │  Stop hook closes Session 1; terminal supervisor launches a clean
+   │  Session 2 with the original request while keeping workspace files.
+   ▼
+3. Rethink & Act (Session 2)
+      Forms an independent view from the task and code first, verifies
+      earlier claims, and refines, fixes, or replaces the solution.
 ```
+
+- **Execute the task**: Round 1 completes the implementation while recording the verbatim request, candidate hypotheses, executed commands, and test outputs in the workspace.
+- **Reset the context**: When Round 1 finishes, Fresh Context automatically closes the old session and starts a clean session with the original task, leaving existing code and records in place.
+- **Re-evaluate and continue executing**: Round 2 reads the original task and source/diff *before* inspecting Round 1's analysis so it builds its own understanding first. Instead of passively reviewing, Round 2 has full space to act: it re-runs verification, fixes subtle flaws, or rolls back Round 1's edits to the pre-run baseline and implements a better approach.
 
 ---
 
-## Installation & Usage
+## Quick Start
 
 ### Requirements
 - macOS / Linux, Python `>= 3.9` (standard library only)
 - Claude Code (`claude`), GitHub Copilot CLI (`copilot`), or OpenAI Codex CLI (`codex`)
 
-### 1. Install the Plugin
+### 1. Install
 
 ```bash
 # Claude Code
@@ -68,9 +67,9 @@ codex plugin marketplace add Lum1104/fresh-context
 codex plugin add fresh@fresh-context
 ```
 
-### 2. Daily Usage
+### 2. Run a Task
 
-Launch `claude`, `copilot`, or `codex` the exact way you normally do, then enter:
+Launch `claude`, `copilot`, or `codex` the same way you normally do, then prefix your request with `/fresh` or `$fresh`:
 
 ```text
 # Claude Code / Copilot CLI
@@ -80,10 +79,57 @@ Launch `claude`, `copilot`, or `codex` the exact way you normally do, then enter
 $fresh Diagnose and fix the connection leak in the pool under concurrent timeouts
 ```
 
-- **Automatic first-run setup**: On first invocation, if shell wrapper functions are not yet active, the agent automatically installs transparent `claude` / `copilot` / `codex` wrapper functions into `~/.zshrc` (or `~/.bashrc`) and asks you to reopen your terminal once.
-- **Zero-friction workflow afterward**: Every subsequent `claude`, `copilot`, or `codex` session automatically resets context after Round 1 and launches Round 2 for independent review.
+What happens when you run this:
+- **First-run shell setup**: On your first invocation, if shell wrappers are not active yet, the agent automatically writes lightweight `claude` / `copilot` / `codex` wrapper functions to `~/.zshrc` (or `~/.bashrc`) and asks you to reopen your terminal once before re-running the command.
+- **Automatic Session 2 handoff & permissions**: In every wrapped terminal afterward, Round 1 runs under your normal CLI flags and approval settings. When Round 1 completes, the supervisor automatically starts Session 2 with full execution permissions (`--dangerously-skip-permissions`, `--allow-all`, or `--dangerously-bypass-approvals-and-sandbox`) so it can re-run tests, edit code, or replace the approach unattended, then archives its workspace records on completion.
 
-### 3. Uninstall
+---
+
+## Results
+
+### What Rethinking Uncovers (SSD Kernel Optimization)
+
+On a representative GPU kernel optimization task (SSD), an agent using standard context compaction (`compact`) plateaued at a **`377.5x`** speedup (score **48.23**), treating its initial implementation choices as settled.
+
+Switching to Fresh Context (`clear` + critical Round 2 verification) allowed the clean session to inspect the kernel and profiling outputs without inheriting Round 1's assumptions. Round 2 uncovered **residual duplicate computation** and **CPU launch overhead** left behind by Round 1, revised the implementation, and raised speedup to **`2587x`** — lifting the final score from **48.23** to **63.96 (+15.73)**.
+
+### FAIBench Evaluation
+
+Evaluated on [**FAIBench**](https://arxiv.org/abs/2609.10226) (DeepSeek Flash, A100 80GB):
+
+| Mechanism | Tasks | Before | After | Gain |
+| :--- | :---: | ---: | ---: | ---: |
+| Replace `compact` with `clear` (retain workspace records, reset context) | 4 | 63.78 | 66.16 | **+2.37** |
+| Add critical re-evaluation prompt after `clear` | 8 | 69.28 | 72.65 | **+3.37** |
+
+**When to use `/fresh`**: Multi-step debugging, performance optimization, and complex engineering tasks where early wrong turns or premature stop conditions are common. For quick single-file edits, run your CLI normally without `/fresh`.
+
+---
+
+## Workspace Records and Controls
+
+During an active `/fresh` run, Fresh Context maintains three files in the project root so evidence survives the context reset without carrying over conversational bias:
+
+| File | Purpose |
+| :--- | :--- |
+| `./task.md` | Verbatim original task and follow-up clarifications (append-only; never overwrites the original request) |
+| `./draft.md` | Problem analysis, candidate hypotheses, exploration plan, and expected solution |
+| `./log.md` | Executed commands, experimental outputs, code edits, and concrete falsification evidence for rejected directions |
+
+### Archiving, Backup & Git Safety
+
+- **Automatic archiving**: When Round 2 finishes (or when you clean manually), the three root files move into `.fresh-archive/`. `.fresh-archive/` is added to `.git/info/exclude` automatically without touching `git status` or `.gitignore`.
+- **Pre-existing file protection**: If your project root already has `task.md`, `draft.md`, or `log.md`, Fresh Context backs them up before Round 1 and restores them after archiving.
+- **Non-invasive Git baseline**: Round 1 records a pre-run Git snapshot without disturbing uncommitted user work, letting Round 2 inspect (`diff-baseline`) or roll back (`restore-baseline --confirm`) only changes introduced during the run.
+
+### Controls
+
+- `/fresh:clean` (`$clean` in Codex): Abort the active workflow at any time, archive the three root files into `.fresh-archive/`, and reset state.
+- `python3 -B ~/.fresh-context/scripts/fresh_supervisor.py status`: Inspect current Fresh Context state in the working directory.
+
+---
+
+## Uninstall
 
 ```bash
 # Claude Code
@@ -97,31 +143,13 @@ codex plugin remove fresh@fresh-context
 codex plugin marketplace remove fresh-context
 ```
 
-Once uninstalled from all CLIs, the shell wrapper functions in `~/.zshrc` (or `~/.bashrc`) and `~/.fresh-context` are cleaned up automatically.
+Once uninstalled from all CLIs, the shell wrapper functions in `~/.zshrc` (or `~/.bashrc`) and `~/.fresh-context` are removed automatically.
 
 ---
 
-## Files & Commands
+## Development
 
-### Three Root Files
-
-| File | Purpose |
-| :--- | :--- |
-| `./task.md` | Stores the user's verbatim task and follow-up clarifications (append-only; never overwrites original text) |
-| `./draft.md` | Records problem analysis, candidate hypotheses, exploration directions, and expected solution |
-| `./log.md` | Records executed commands, experimental outputs, code changes, and concrete falsification evidence for rejected directions |
-
-- Pre-existing user `task.md`, `draft.md`, or `log.md` files in the project root are automatically backed up before Round 1 and restored after Round 2 archives its artifacts.
-- `.fresh-archive/` is automatically added to `.git/info/exclude` without touching `git status` or `.gitignore`.
-
-### Helper Commands
-
-- `/fresh:clean` (`$clean` in Codex): Abort the active workflow at any time, archive the three root files into `.fresh-archive/`, and reset state.
-- `python3 -B ~/.fresh-context/scripts/fresh_supervisor.py status`: Inspect current Fresh Context state in the working directory.
-
----
-
-## Directory Structure
+### Directory Structure
 
 ```text
 fresh-context/
@@ -137,7 +165,7 @@ fresh-context/
 └── tests/                      # State machine, Git rollback, shell setup & process-relay tests
 ```
 
-## Running Tests
+### Running Tests
 
 ```bash
 python3 -B -m unittest discover -s tests -v
