@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Unit and lifecycle tests for scripts/fresh_engine.py."""
-
 from __future__ import annotations
 
 import sys
@@ -200,6 +197,13 @@ class FreshEngineTest(unittest.TestCase):
             self.assertIn("restore-baseline --confirm", prompt_txt)
             self.assertNotIn("Round 1", prompt_txt)
             self.assertNotIn("Round 2", prompt_txt)
+
+            run_engine(
+                ["hook", "user-prompt-submit"],
+                cwd,
+                stdin_payload={"session_id": "sess-r2", "cwd": str(cwd), "prompt": prompt_txt},
+                env_extra={"FRESH_ROUND": "2"},
+            ).check_returncode()
 
             # 6. Round 2 Stop without DONE reminds once, then archives on DONE
             r2_remind = run_engine(

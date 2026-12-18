@@ -92,6 +92,8 @@ def save_state(cwd: Path, state: dict[str, Any]) -> None:
 def sync_supervisor_env(state: dict[str, Any], cwd: Path | None = None) -> bool:
     changed = False
     live = find_live_supervisor(cwd)
+    if live and state.get("supervisor_pid") and state["supervisor_pid"] != live["pid"]:
+        return False
     if live:
         if state.get("supervisor_pid") != live["pid"]:
             state["supervisor_pid"] = live["pid"]
@@ -301,6 +303,9 @@ def init_round1(
 ) -> dict[str, Any]:
     state = load_state(cwd)
     clean_task = task_text.strip()
+    owner = state.get(f"round{state.get('round', 1)}_session_id")
+    if state.get("active") and owner and session_id and owner != session_id:
+        raise RuntimeError("This workspace already has a Fresh Context task owned by another session.")
     if (
         not force
         and state.get("active")
@@ -431,10 +436,10 @@ def trigger_round2_relay(cwd: Path, state: dict[str, Any], round2_prompt: str) -
     prompt_file.write_text(round2_prompt, encoding="utf-8")
     state["round2_prompt_file"] = str(prompt_file)
 
-    live = find_live_supervisor(cwd)
-    sup_pid_raw = (live["pid"] if live else None) or state.get("supervisor_pid")
+    live = find_live_supervisor(cwd) if not state.get("supervisor_pid") else None
+    sup_pid_raw = state.get("supervisor_pid") or (live["pid"] if live else None)
     sup_pid = int(sup_pid_raw) if sup_pid_raw and str(sup_pid_raw).isdigit() else 0
-    relay_file_str = (live.get("relay_file") if live else None) or state.get("relay_file")
+    relay_file_str = state.get("relay_file") or (live.get("relay_file") if live else None)
     relay_path = Path(relay_file_str) if relay_file_str else (rdir / "relay.json")
 
     if sup_pid > 0 and pid_alive(sup_pid):
@@ -665,6 +670,25 @@ def is_subagent_event(payload: dict[str, Any]) -> bool:
     )
 
 
+def hook_matches_session(state: dict[str, Any], session_id: str | None) -> bool:
+    current_round = int(state.get("round", 1))
+    owner = state.get(f"round{current_round}_session_id")
+    if current_round == 2 and not owner:
+        return False
+    return owner == session_id
+
+
+def bind_round2_session(cwd: Path, state: dict[str, Any], session_id: str | None, prompt: str) -> None:
+    if state.get("round") != 2 or state.get("round2_session_id") or not session_id:
+        return
+    if session_id == state.get("round1_session_id"):
+        return
+    prompt_file = state.get("round2_prompt_file")
+    if prompt_file and prompt.strip() == Path(prompt_file).read_text(encoding="utf-8").strip():
+        state["round2_session_id"] = session_id
+        save_state(cwd, state)
+
+
 def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
     if is_subagent_event(payload):
         return 0
@@ -675,6 +699,12 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
     if FRESH_CLEAN_PROMPT_RE.search(prompt):
         clean_workspace(cwd)
         return 0
+
+    existing = load_state(cwd)
+    if existing.get("active"):
+        bind_round2_session(cwd, existing, session_id, prompt)
+        if existing.get("round") == 2 and not hook_matches_session(existing, session_id):
+            return 0
 
     m = FRESH_PROMPT_RE.match(prompt) or COPILOT_SKILL_FRESH_RE.search(prompt)
     if m:
@@ -714,7 +744,6 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
             return 0
 
         if task_arg:
-            existing = load_state(cwd)
             should_force = (
                 not existing.get("active")
                 or int(existing.get("round", 1)) != 1
@@ -724,7 +753,7 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
         return 0
 
     state = load_state(cwd)
-    if state.get("active"):
+    if state.get("active") and hook_matches_session(state, session_id):
         changed = sync_supervisor_env(state, cwd)
         if int(state.get("round", 1)) == 2 and not state.get("round2_prompt_delivered"):
             state["round2_prompt_delivered"] = True
@@ -758,7 +787,7 @@ def handle_hook_stop(payload: dict[str, Any]) -> int:
     cwd = Path(payload.get("cwd") or os.getcwd()).resolve()
     session_id = payload.get("session_id") or payload.get("sessionId")
     state = load_state(cwd)
-    if not state.get("active"):
+    if not state.get("active") or not hook_matches_session(state, session_id):
         return 0
 
     sync_supervisor_env(state, cwd)
