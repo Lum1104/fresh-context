@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Fresh Context state machine, lifecycle hooks, Git baseline manager, and archiver."""
-
 from __future__ import annotations
 
 import sys
@@ -15,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -107,13 +105,20 @@ def sync_supervisor_env(state: dict[str, Any], cwd: Path | None = None) -> bool:
     return changed
 
 
-def run_git(repo_dir: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
+def run_git(
+    repo_dir: Path,
+    args: list[str],
+    *,
+    check: bool = False,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         ["git", *args],
         cwd=str(repo_dir),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        check=False,
+        check=check,
+        env=env,
     )
 
 
@@ -185,15 +190,21 @@ def capture_git_baseline(cwd: Path) -> dict[str, Any]:
     head_res = run_git(repo_root, ["rev-parse", "--verify", "HEAD"])
     head_sha = head_res.stdout.decode("utf-8", errors="replace").strip() if head_res.returncode == 0 else None
 
-    stash_res = run_git(repo_root, ["stash", "create", "fresh-context-baseline"])
-    stash_sha = stash_res.stdout.decode("utf-8", errors="replace").strip() if stash_res.returncode == 0 else ""
+    index_tree = run_git(repo_root, ["write-tree"], check=True).stdout.decode().strip()
+    rdir = runtime_dir_for(cwd)
+    rdir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="baseline-", dir=rdir) as directory:
+        snapshot_env = {**os.environ, "GIT_INDEX_FILE": str(Path(directory) / "index")}
+        run_git(repo_root, ["read-tree", index_tree], check=True, env=snapshot_env)
+        run_git(repo_root, ["add", "--update"], check=True, env=snapshot_env)
+        worktree_tree = run_git(repo_root, ["write-tree"], check=True, env=snapshot_env).stdout.decode().strip()
 
     return {
         "is_git_repo": True,
         "repo_root": str(repo_root),
         "head_sha": head_sha,
-        "stash_sha": stash_sha or None,
-        "baseline_ref": stash_sha or head_sha,
+        "index_tree": index_tree,
+        "baseline_ref": worktree_tree,
         "pre_existing_untracked": list_untracked_files(repo_root, artifact_rels, archive_prefix),
         "captured_at": iso_now(),
     }
@@ -305,8 +316,8 @@ def init_round1(
 
     run_id = f"{compact_timestamp()}-{slugify(clean_task)}"
     prior_backups = dict(state.get("backed_up_user_files") or {})
-    backed_up = backup_existing_root_files(cwd, run_id)
     baseline = capture_git_baseline(cwd)
+    backed_up = backup_existing_root_files(cwd, run_id)
     scaffold_artifacts(cwd, clean_task)
 
     new_state: dict[str, Any] = {
@@ -564,43 +575,44 @@ def restore_to_baseline(cwd: Path) -> dict[str, Any]:
     removed_added: list[str] = []
     removed_untracked: list[str] = []
 
-    if baseline_ref:
-        ns_res = run_git(repo_root, ["diff", "--name-status", "--no-renames", "-z", baseline_ref])
-        if ns_res.returncode == 0 and ns_res.stdout:
-            tokens = ns_res.stdout.decode("utf-8", errors="replace").split("\0")
-            idx = 0
-            to_checkout: list[str] = []
-            while idx < len(tokens) and tokens[idx]:
-                status_code = tokens[idx]
-                path_str = tokens[idx + 1] if idx + 1 < len(tokens) else ""
-                idx += 2
-                if not path_str or path_str in artifact_rels or path_str.startswith(archive_prefix):
-                    continue
-                if status_code.startswith("A"):
-                    run_git(repo_root, ["rm", "--cached", "-f", "--", path_str])
-                    target = repo_root / path_str
-                    if path_str not in pre_untracked and (target.is_file() or target.is_symlink()):
-                        target.unlink(missing_ok=True)
-                        prune_empty_parents(target, repo_root)
-                        removed_added.append(path_str)
-                else:
-                    to_checkout.append(path_str)
+    if not baseline_ref:
+        raise RuntimeError("Cannot auto-restore baseline: the saved Git snapshot is missing.")
+    run_git(repo_root, ["cat-file", "-e", f"{baseline_ref}^{{tree}}"], check=True)
+    index_tree = baseline.get("index_tree")
+    if index_tree:
+        run_git(repo_root, ["cat-file", "-e", f"{index_tree}^{{tree}}"], check=True)
 
-            if to_checkout:
-                run_git(repo_root, ["checkout", baseline_ref, "--", *to_checkout])
-                restored_tracked.extend(to_checkout)
-    else:
-        cached_res = run_git(repo_root, ["ls-files", "--cached", "-z"])
-        if cached_res.returncode == 0 and cached_res.stdout:
-            for path_str in cached_res.stdout.decode("utf-8", errors="replace").split("\0"):
-                if not path_str or path_str in artifact_rels or path_str.startswith(archive_prefix):
-                    continue
-                run_git(repo_root, ["rm", "--cached", "-f", "--", path_str])
-                target = repo_root / path_str
-                if path_str not in pre_untracked and (target.is_file() or target.is_symlink()):
-                    target.unlink(missing_ok=True)
-                    prune_empty_parents(target, repo_root)
-                    removed_added.append(path_str)
+    ns_res = run_git(repo_root, ["diff", "--name-status", "--no-renames", "-z", baseline_ref], check=True)
+    tokens = ns_res.stdout.decode("utf-8", errors="replace").split("\0")
+    idx = 0
+    to_checkout: list[str] = []
+    while idx < len(tokens) and tokens[idx]:
+        status_code = tokens[idx]
+        path_str = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        idx += 2
+        if not path_str or path_str in artifact_rels or path_str.startswith(archive_prefix):
+            continue
+        if status_code.startswith("A"):
+            run_git(repo_root, ["rm", "--cached", "-f", "--", path_str], check=True)
+            target = repo_root / path_str
+            if path_str not in pre_untracked and (target.is_file() or target.is_symlink()):
+                target.unlink(missing_ok=True)
+                prune_empty_parents(target, repo_root)
+                removed_added.append(path_str)
+        else:
+            to_checkout.append(path_str)
+
+    if to_checkout:
+        run_git(repo_root, ["checkout", baseline_ref, "--", *to_checkout], check=True)
+        restored_tracked.extend(to_checkout)
+
+    if index_tree:
+        changed_index = run_git(
+            repo_root, ["diff", "--cached", "--name-only", "--no-renames", "-z", index_tree], check=True
+        ).stdout.decode("utf-8").split("\0")
+        index_paths = [p for p in changed_index if p and p not in artifact_rels and not p.startswith(archive_prefix)]
+        if index_paths:
+            run_git(repo_root, ["restore", "--source", index_tree, "--staged", "--", *index_paths], check=True)
 
     for rel in list_untracked_files(repo_root, artifact_rels, archive_prefix):
         if rel not in pre_untracked:
