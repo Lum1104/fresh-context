@@ -228,6 +228,27 @@ def resolve_real_binary(binary: str) -> str | None:
     return None
 
 
+def option_end(cli_args: list[str], index: int) -> int:
+    token = cli_args[index]
+    flag = token.split("=", 1)[0]
+    following = index + 1
+    if flag in CLAUDE_MULTI_VALUE_FLAGS:
+        while following < len(cli_args) and not cli_args[following].startswith("-"):
+            following += 1
+        return following
+    if "=" in token:
+        return following
+    optional = CLAUDE_OPTIONAL_VALUE_FLAGS | CLAUDE_STRIP_OPT_VALUE | COPILOT_STRIP_OPT_VALUE
+    if flag in optional:
+        return following + int(following < len(cli_args) and not cli_args[following].startswith("-"))
+    required = (
+        PASSTHROUGH_VALUE_FLAGS | CLAUDE_VALUE_FLAGS | CODEX_VALUE_FLAGS
+        | CLAUDE_STRIP_REQ_VALUE | COPILOT_STRIP_REQ_VALUE | CODEX_STRIP_REQ_VALUE
+        | {"--scope", "--marketplace"}
+    )
+    return min(following + int(flag in required), len(cli_args))
+
+
 def positional_tokens(cli_args: list[str]) -> list[str]:
     tokens: list[str] = []
     i = 0
@@ -236,10 +257,8 @@ def positional_tokens(cli_args: list[str]) -> list[str]:
         if tok == "--":
             tokens.extend(cli_args[i + 1 :])
             break
-        if tok in PASSTHROUGH_VALUE_FLAGS or tok in ("-s", "--scope", "--marketplace"):
-            i += 2
-        elif tok.startswith("-"):
-            i += 1
+        if tok.startswith("-"):
+            i = option_end(cli_args, i)
         else:
             tokens.append(tok)
             i += 1
@@ -259,10 +278,7 @@ def is_passthrough_invocation(cli_args: list[str]) -> bool:
             break
         if tok in PASSTHROUGH_FLAGS:
             return True
-        if tok in PASSTHROUGH_VALUE_FLAGS:
-            i += 2
-        else:
-            i += 1
+        i = option_end(cli_args, i) if tok.startswith("-") else i + 1
     return False
 
 

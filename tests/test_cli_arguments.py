@@ -47,6 +47,12 @@ class CliArgumentsTest(unittest.TestCase):
         self.assertIsNone(parsed["initial_task"])
         self.assertEqual(parsed["cli_args"], ["--", "--task=literal prompt"])
 
+    def test_option_values_are_not_classified_as_management_commands(self) -> None:
+        for args in (["--name", "review"], ["--debug-file", "help"], ["--resume", "help"], ["--add-dir", "one", "debug"]):
+            with self.subTest(args=args):
+                self.assertFalse(fresh_supervisor.is_passthrough_invocation(args))
+        self.assertTrue(fresh_supervisor.is_passthrough_invocation(["--name", "review", "--help"]))
+
     @unittest.skipUnless(shutil.which("copilot"), "Requires an installed Copilot CLI")
     def test_real_copilot_resolves_handoff_directory_once(self) -> None:
         scratch = REPO_ROOT / ".fresh-archive" / "tests"
