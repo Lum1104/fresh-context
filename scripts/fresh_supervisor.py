@@ -1,13 +1,3 @@
-#!/usr/bin/env python3
-"""Fresh Context Process-Relay Supervisor (`scripts/fresh_supervisor.py`).
-
-Runs `claude`, `copilot`, or `codex` directly on the native TTY (`stdio: inherit`).
-When Round 1's Stop hook signals completion (`SIGUSR1` + `relay.json`), the supervisor
-closes Round 1, restores terminal state, and launches a clean full-permission Round 2
-session to complete the original task with critical evaluation of Round 1's artifacts.
-Enforces at most one context restart per `/fresh` or `$fresh` run.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -24,10 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-try:
-    import termios
-except ImportError:  # pragma: no cover
-    termios = None  # type: ignore[assignment]
+import termios
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_setup import (  # noqa: E402
@@ -109,51 +96,53 @@ PASSTHROUGH_VALUE_FLAGS = {
 }
 
 CLAUDE_VALUE_FLAGS = {
-    "--add-dir",
     "--agent",
     "--agents",
-    "--allowedTools",
-    "--allowed-tools",
     "--append-system-prompt",
     "--append-system-prompt-file",
     "--autocompact",
-    "--betas",
-    "--debug",
-    "--disallowedTools",
-    "--disallowed-tools",
+    "--debug-file",
     "--effort",
+    "--environment",
     "--fallback-model",
-    "--file",
     "--input-format",
     "--json-schema",
     "--max-budget-usd",
     "--max-turns",
-    "--mcp-config",
     "--model",
+    "--name",
     "--output-format",
     "--permission-prompt-tool",
+    "--permission-prompts",
     "--plugin-dir",
     "--plugin-url",
+    "--remote-control-session-name-prefix",
     "--setting-sources",
     "--settings",
     "--system-prompt",
     "--system-prompt-file",
-    "--tools",
-    "-d",
+    "--system-prompt-snapshot",
     "-n",
 }
+CLAUDE_MULTI_VALUE_FLAGS = {
+    "--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools",
+    "--disallowed-tools", "--file", "--mcp-config", "--tools",
+}
+CLAUDE_OPTIONAL_VALUE_FLAGS = {"--debug", "-d", "--prompt-suggestions", "--remote-control"}
 CLAUDE_STRIP_BOOL = {
     "--continue",
     "-c",
     "--dangerously-skip-permissions",
     "--allow-dangerously-skip-permissions",
+    "--fork-session",
+    "--tmux",
 }
-CLAUDE_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree", "-w"}
+CLAUDE_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree", "-w", "--from-pr", "--teleport"}
 CLAUDE_STRIP_REQ_VALUE = {"--session-id", "--permission-mode"}
 
 COPILOT_STRIP_BOOL = {"--continue", "--allow-all", "--yolo", "--assisted-approval"}
 COPILOT_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree"}
-COPILOT_STRIP_REQ_VALUE = {"--session-id", "-i", "--interactive", "-p", "--prompt"}
+COPILOT_STRIP_REQ_VALUE = {"--session-id", "-i", "--interactive", "-p", "--prompt", "-C"}
 
 CODEX_VALUE_FLAGS = {
     "-c",
@@ -361,6 +350,8 @@ def build_round2_cmd(
                 i += 2
             elif any(tok.startswith(f"{flag}=") for flag in CODEX_STRIP_REQ_VALUE):
                 i += 1
+            elif tok.startswith("-C") and tok != "-C":
+                i += 1
             elif tok in CODEX_VALUE_FLAGS:
                 filtered_codex.append(tok)
                 if i + 1 < len(round1_cli_args):
@@ -386,12 +377,26 @@ def build_round2_cmd(
                 break
             if tok in CLAUDE_STRIP_BOOL:
                 i += 1
+            elif tok.startswith("--tmux="):
+                i += 1
             elif tok in CLAUDE_STRIP_OPT_VALUE:
                 i += 2 if (i + 1 < len(round1_cli_args) and not round1_cli_args[i + 1].startswith("-")) else 1
             elif tok in CLAUDE_STRIP_REQ_VALUE:
                 i += 2
             elif any(tok.startswith(f"{flag}=") for flag in (*CLAUDE_STRIP_OPT_VALUE, *CLAUDE_STRIP_REQ_VALUE)):
                 i += 1
+            elif tok in CLAUDE_OPTIONAL_VALUE_FLAGS:
+                filtered_claude.append(tok)
+                i += 1
+                if i < len(round1_cli_args) and not round1_cli_args[i].startswith("-"):
+                    filtered_claude.append(round1_cli_args[i])
+                    i += 1
+            elif tok.split("=", 1)[0] in CLAUDE_MULTI_VALUE_FLAGS:
+                filtered_claude.append(tok)
+                i += 1
+                while i < len(round1_cli_args) and not round1_cli_args[i].startswith("-"):
+                    filtered_claude.append(round1_cli_args[i])
+                    i += 1
             elif tok in CLAUDE_VALUE_FLAGS:
                 filtered_claude.append(tok)
                 if i + 1 < len(round1_cli_args):
@@ -422,6 +427,8 @@ def build_round2_cmd(
         elif tok in COPILOT_STRIP_REQ_VALUE:
             i += 2
         elif any(tok.startswith(f"{flag}=") for flag in (*COPILOT_STRIP_OPT_VALUE, *COPILOT_STRIP_REQ_VALUE)):
+            i += 1
+        elif tok.startswith("-C") and tok != "-C":
             i += 1
         else:
             filtered_copilot.append(tok)
@@ -560,6 +567,9 @@ def parse_supervisor_args(argv: list[str]) -> dict[str, Any]:
     i = 0
     while i < len(argv):
         tok = argv[i]
+        if tok == "--":
+            forwarded.extend(argv[i:])
+            break
         if cli_kind is None and tok in SUPPORTED_CLIS:
             cli_kind = tok
             i += 1
@@ -650,14 +660,6 @@ def run_supervisor(cfg: dict[str, Any]) -> int:
             child_env["FRESH_RELAY_FILE"] = str(relay_file)
             child_env["FRESH_CLI_KIND"] = cli_kind
             child_env["FRESH_ROUND"] = "1"
-
-            if initial_task:
-                subprocess.run(
-                    [sys.executable, "-B", str(ENGINE_SCRIPT), "init", "--cwd", str(cwd), "--force", initial_task],
-                    check=False,
-                    stdout=subprocess.DEVNULL,
-                    env=child_env,
-                )
 
             round1_cmd = build_round1_cmd(cli_kind, resolved_bin, cli_args, auto_plugin, initial_task)
             lease_dir = supervisor_lease_dir()
