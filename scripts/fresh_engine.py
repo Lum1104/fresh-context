@@ -480,7 +480,7 @@ def archive_and_finish(cwd: Path, state: dict[str, Any], reason: str = "complete
     archived_files: list[str] = []
     for name in ARTIFACT_FILES:
         src = cwd / name
-        if src.exists():
+        if is_fresh_artifact(src):
             shutil.move(str(src), str(archive_dir / name))
             archived_files.append(name)
 
@@ -502,9 +502,24 @@ def archive_and_finish(cwd: Path, state: dict[str, Any], reason: str = "complete
     state["active"] = False
     state["completed_at"] = meta["finished_at"]
     state["last_archive_dir"] = str(archive_dir)
-    state["backed_up_user_files"] = {}
+    state["backed_up_user_files"] = {
+        name: source for name, source in (state.get("backed_up_user_files") or {}).items()
+        if Path(source).exists()
+    }
     save_state(cwd, state)
     return archive_dir
+
+
+def clean_workspace(cwd: Path) -> Path | None:
+    state = load_state(cwd)
+    managed_files = any(is_fresh_artifact(cwd / name) for name in ARTIFACT_FILES)
+    restorable_backups = any(
+        Path(source).exists() and not (cwd / name).exists()
+        for name, source in (state.get("backed_up_user_files") or {}).items()
+    )
+    if not state.get("active") and not managed_files and not restorable_backups:
+        return None
+    return archive_and_finish(cwd, state, reason="cleaned")
 
 
 def resolve_baseline_repo(cwd: Path, baseline: dict[str, Any]) -> Path:
@@ -658,9 +673,7 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
     session_id = payload.get("session_id") or payload.get("sessionId")
 
     if FRESH_CLEAN_PROMPT_RE.search(prompt):
-        state = load_state(cwd)
-        if state.get("active") or any((cwd / f).exists() for f in ARTIFACT_FILES):
-            archive_and_finish(cwd, state, reason="cleaned")
+        clean_workspace(cwd)
         return 0
 
     m = FRESH_PROMPT_RE.match(prompt) or COPILOT_SKILL_FRESH_RE.search(prompt)
@@ -881,11 +894,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "clean":
-        st = load_state(cwd)
-        if not st.get("active") and not any((cwd / f).exists() for f in ARTIFACT_FILES):
+        archive_dir = clean_workspace(cwd)
+        if archive_dir is None:
             print(json.dumps({"ok": True, "message": "Workspace root is already clean."}, ensure_ascii=False))
             return 0
-        archive_dir = archive_and_finish(cwd, st, reason="cleaned")
         print(json.dumps({"ok": True, "archived_to": str(archive_dir)}, ensure_ascii=False, indent=2))
         return 0
 
