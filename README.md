@@ -50,7 +50,7 @@ Each `/fresh` (or `$fresh`) run executes a fixed **two-round workflow** with **o
 ## Quick Start
 
 ### Requirements
-- macOS / Linux, Python `>= 3.9` (standard library only)
+- macOS / Linux with Bash or Zsh, Python `>= 3.9` (standard library only)
 - Claude Code (`claude`), GitHub Copilot CLI (`copilot`), or OpenAI Codex CLI (`codex`)
 
 ### 1. Install
@@ -80,7 +80,7 @@ $fresh Diagnose and fix the connection leak in the pool under concurrent timeout
 ```
 
 What happens when you run this:
-- **First-run shell setup**: On your first invocation, if shell wrappers are not active yet, the agent automatically writes lightweight `claude` / `copilot` / `codex` wrapper functions to `~/.zshrc` (or `~/.bashrc`) and asks you to reopen your terminal once before re-running the command.
+- **First-run shell setup**: On your first invocation, if shell wrappers are not active yet, the agent automatically writes lightweight `claude` / `copilot` / `codex` wrapper functions to your shell configuration and asks you to reopen your terminal once before re-running the command. Zsh uses `$ZDOTDIR/.zshrc` when `ZDOTDIR` is set, otherwise `~/.zshrc`. Bash uses `~/.bashrc`, or an existing `~/.bash_profile` on macOS when `~/.bashrc` is absent.
 - **Automatic Session 2 handoff & permissions**: In every wrapped terminal afterward, Round 1 runs under your normal CLI flags and approval settings. When Round 1 completes, the supervisor automatically starts Session 2 with full execution permissions (`--dangerously-skip-permissions`, `--allow-all`, or `--dangerously-bypass-approvals-and-sandbox`) so it can re-run tests, edit code, or replace the approach unattended, then archives its workspace records on completion.
 
 ---
@@ -143,7 +143,7 @@ codex plugin remove fresh@fresh-context
 codex plugin marketplace remove fresh-context
 ```
 
-Once uninstalled from all CLIs, the shell wrapper functions in `~/.zshrc` (or `~/.bashrc`) and `~/.fresh-context` are removed automatically.
+Once uninstalled from all CLIs, the shell wrapper functions in your shell configuration and `~/.fresh-context` are removed automatically.
 
 ---
 

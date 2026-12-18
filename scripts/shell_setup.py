@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Shell wrapper installation and plugin discovery for Fresh Context."""
-
 from __future__ import annotations
 
 import sys
@@ -85,7 +82,8 @@ def detect_rc_file(explicit_rc: str | None = None) -> Path:
     shell_name = Path(os.environ.get("SHELL", "")).name.lower()
     home = Path.home()
     if "zsh" in shell_name:
-        return home / ".zshrc"
+        zdotdir = os.environ.get("ZDOTDIR")
+        return (Path(zdotdir).expanduser() if zdotdir else home) / ".zshrc"
     if "bash" in shell_name:
         if sys.platform == "darwin" and (home / ".bash_profile").exists() and not (home / ".bashrc").exists():
             return home / ".bash_profile"

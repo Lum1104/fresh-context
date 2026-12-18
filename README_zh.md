@@ -50,7 +50,7 @@ Fresh Context 在第一轮任务完成后安排一次重新思考的机会：代
 ## 快速开始
 
 ### 环境要求
-- macOS / Linux，Python `>= 3.9`（仅依赖标准库）
+- macOS / Linux，使用 Bash 或 Zsh，Python `>= 3.9`（仅依赖标准库）
 - Claude Code（`claude`）、GitHub Copilot CLI（`copilot`）或 OpenAI Codex CLI（`codex`）
 
 ### 1. 安装插件
@@ -80,7 +80,7 @@ $fresh 排查并修复连接池在高并发超时下的连接泄漏问题
 ```
 
 输入命令后会自动发生什么：
-- **首次运行自动配置与重开终端**：第一次触发时，若当前终端尚未加载外层接力函数，插件会自动向 `~/.zshrc`（或 `~/.bashrc`）写入轻量的 `claude` / `copilot` / `codex` 包装函数，并提示你重开一次终端后重新执行该命令。
+- **首次运行自动配置与重开终端**：第一次触发时，若当前终端尚未加载外层接力函数，插件会自动向 Shell 配置文件写入轻量的 `claude` / `copilot` / `codex` 包装函数，并提示你重新打开终端后再次执行命令。Zsh 设置了 `ZDOTDIR` 时使用 `$ZDOTDIR/.zshrc`，其余情况使用 `~/.zshrc`。Bash 使用 `~/.bashrc`；在 macOS 上，如果该文件不存在且已有 `~/.bash_profile`，则使用后者。
 - **自动拉起第二轮与权限行为**：在已加载包装函数的终端中，第一轮完全沿用你启动 CLI 时的常规参数与审批交互；第一轮结束后，监督器会默认以完整执行权限（`--dangerously-skip-permissions` / `--allow-all` / `--dangerously-bypass-approvals-and-sandbox`）自动拉起第二轮新会话，确保第二轮能顺畅重跑测试、修改代码或回滚重做而无需中途卡在权限弹窗上，完成后自动归档记录文件。
 
 ---
@@ -143,7 +143,7 @@ codex plugin remove fresh@fresh-context
 codex plugin marketplace remove fresh-context
 ```
 
-从所有 CLI 卸载插件后，`~/.zshrc`（或 `~/.bashrc`）中的包装函数与 `~/.fresh-context` 目录会自动清理干净。
+从所有 CLI 卸载插件后，Shell 配置文件中的包装函数与 `~/.fresh-context` 目录会自动清理干净。
 
 ---
 
