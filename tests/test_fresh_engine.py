@@ -194,16 +194,21 @@ class FreshEngineTest(unittest.TestCase):
             prompt_txt = prompt_file.read_text(encoding="utf-8")
             self.assertTrue(prompt_txt.startswith("Fix add() bug in main.py and add tests"))
             self.assertIn("Complete the task in `./task.md`.", prompt_txt)
-            self.assertIn("restore-baseline --confirm", prompt_txt)
+            self.assertNotIn("restore-baseline", prompt_txt)
+            self.assertIn("diff-baseline", prompt_txt)
+            self.assertIn("file-editing tools", prompt_txt)
+            self.assertIn("WAITING_FOR_USER", prompt_txt)
             self.assertNotIn("Round 1", prompt_txt)
             self.assertNotIn("Round 2", prompt_txt)
 
-            run_engine(
+            r2_submit = run_engine(
                 ["hook", "user-prompt-submit"],
                 cwd,
                 stdin_payload={"session_id": "sess-r2", "cwd": str(cwd), "prompt": prompt_txt},
                 env_extra={"FRESH_ROUND": "2"},
-            ).check_returncode()
+            )
+            r2_submit.check_returncode()
+            self.assertEqual(r2_submit.stdout.strip(), "")
 
             # 6. Round 2 Stop without DONE reminds once, then archives on DONE
             r2_remind = run_engine(
