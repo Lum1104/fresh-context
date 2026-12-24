@@ -81,7 +81,7 @@ $fresh Diagnose and fix the connection leak in the pool under concurrent timeout
 
 What happens when you run this:
 - **First-run shell setup**: On your first invocation, if shell wrappers are not active yet, the agent automatically writes lightweight `claude` / `copilot` / `codex` wrapper functions to your shell configuration and asks you to reopen your terminal once before re-running the command. Zsh uses `$ZDOTDIR/.zshrc` when `ZDOTDIR` is set, otherwise `~/.zshrc`. Bash uses `~/.bashrc`, or an existing `~/.bash_profile` on macOS when `~/.bashrc` is absent.
-- **Automatic Session 2 handoff & permissions**: In every wrapped terminal afterward, Round 1 runs under your normal CLI flags and approval settings. When Round 1 completes, the supervisor automatically starts Session 2 with full execution permissions (`--dangerously-skip-permissions`, `--allow-all`, or `--dangerously-bypass-approvals-and-sandbox`) so it can re-run tests, edit code, or replace the approach unattended, then archives its workspace records on completion.
+- **Automatic Session 2 handoff & permissions**: In every wrapped terminal afterward, Round 1 runs under your normal CLI flags and approval settings. When Round 1 completes, the supervisor starts a fresh Session 2 with the original CLI launch-time permission and sandbox options, using the CLI’s normal configuration and approval flow. Session-specific approvals are not carried into the new session; additional approvals may be requested. Workspace records are archived on completion.
 
 ---
 
@@ -120,7 +120,7 @@ During an active `/fresh` run, Fresh Context maintains three files in the projec
 
 - **Automatic archiving**: When Round 2 finishes (or when you clean manually), the three root files move into `.fresh-archive/`. `.fresh-archive/` is added to `.git/info/exclude` automatically without touching `git status` or `.gitignore`.
 - **Pre-existing file protection**: If your project root already has `task.md`, `draft.md`, or `log.md`, Fresh Context backs them up before Round 1 and restores them after archiving.
-- **Non-invasive Git baseline**: Round 1 records a pre-run Git snapshot without disturbing uncommitted user work, letting Round 2 inspect (`diff-baseline`) or roll back (`restore-baseline --confirm`) only changes introduced during the run.
+- **Non-invasive Git baseline**: Round 1 records a pre-run Git snapshot without disturbing uncommitted user work, letting Round 2 inspect changes with the read-only `diff-baseline` command and make corrections through file-editing tools.
 
 ### Controls
 

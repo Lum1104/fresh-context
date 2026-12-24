@@ -243,7 +243,7 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
         self.assertTrue(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "remove", "fresh", "-m", "fresh-context"]))
         self.assertFalse(fresh_supervisor.is_fresh_plugin_uninstall(["plugin", "uninstall", "other-plugin"]))
 
-        # Codex never gets --plugin-dir or --session-id, strips resume/fork/-C/--worktree/sandbox, injects full bypass
+        # Codex strips session and directory selectors while retaining permission options.
         r1_codex = fresh_supervisor.build_round1_cmd("codex", "/usr/bin/codex", ["-m", "o3"], True, "Fix bug")
         self.assertEqual(r1_codex, ["/usr/bin/codex", "-m", "o3", "$fresh Fix bug"])
 
@@ -256,7 +256,7 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
         )
         self.assertEqual(
             r2_codex_resume,
-            ["/usr/bin/codex", "-m", "o3", "--dangerously-bypass-approvals-and-sandbox", "Fix bug"],
+            ["/usr/bin/codex", "-m", "o3", "-s", "workspace-write", "-a", "on-request", "Fix bug"],
         )
 
         r2_codex_exec = fresh_supervisor.build_round2_cmd(
@@ -268,10 +268,10 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
         )
         self.assertEqual(
             r2_codex_exec,
-            ["/usr/bin/codex", "-c", 'model="o3"', "exec", "--json", "-p", "prod", "--dangerously-bypass-approvals-and-sandbox", "Fix bug"],
+            ["/usr/bin/codex", "-c", 'model="o3"', "exec", "--json", "-p", "prod", "Fix bug"],
         )
 
-        # Claude and Copilot always get full permissions in Round 2 without --name overrides
+        # Claude and Copilot retain the explicitly selected permission policy.
         r2_claude = fresh_supervisor.build_round2_cmd(
             "claude",
             "/usr/bin/claude",
@@ -279,8 +279,8 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
             False,
             "Fix bug",
         )
-        self.assertIn("--dangerously-skip-permissions", r2_claude)
-        self.assertNotIn("--permission-mode", r2_claude)
+        self.assertNotIn("--dangerously-skip-permissions", r2_claude)
+        self.assertEqual(r2_claude[r2_claude.index("--permission-mode") + 1], "default")
         self.assertEqual(r2_claude[-1], "Fix bug")
 
         r2_copilot = fresh_supervisor.build_round2_cmd(
@@ -290,16 +290,16 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
             False,
             "Fix bug",
         )
-        self.assertIn("--allow-all", r2_copilot)
-        self.assertNotIn("--assisted-approval", r2_copilot)
+        self.assertNotIn("--allow-all", r2_copilot)
+        self.assertIn("--assisted-approval", r2_copilot)
         self.assertNotIn("--name", r2_copilot)
         self.assertEqual(r2_copilot[-2:], ["-i", "Fix bug"])
 
     def test_claude_copilot_and_codex_process_relay(self) -> None:
         for cli_kind, extra_args in (
-            ("claude", ["--model", "sonnet"]),
-            ("copilot", []),
-            ("codex", ["-m", "o3", "--no-alt-screen"]),
+            ("claude", ["--model", "sonnet", "--permission-mode", "default"]),
+            ("copilot", ["--assisted-approval", "--deny-tool=shell(git push)"]),
+            ("codex", ["-m", "o3", "--no-alt-screen", "-s", "workspace-write", "-a", "on-request"]),
         ):
             with self.subTest(cli_kind=cli_kind):
                 with tempfile.TemporaryDirectory(prefix=f"fresh-sup-{cli_kind}-") as tmp:
@@ -348,20 +348,24 @@ class SupervisorAndShellSetupTest(unittest.TestCase):
                     self.assertEqual(r2["fresh_round"], "2")
                     self.assertFalse(r2["has_supervisor_pid"])
 
+                    # The wrapper may prepend its own plugin location before the original options.
+                    offset = 2 if r1["args"][:1] == ["--plugin-dir"] else 0
+                    self.assertEqual(r2["args"][:offset], r1["args"][:offset])
+                    self.assertEqual(r2["args"][offset:offset + len(extra_args)], extra_args)
                     if cli_kind == "codex":
                         self.assertNotIn("--plugin-dir", r1["args"])
                         self.assertNotIn("--session-id", r2["args"])
-                        self.assertIn("--dangerously-bypass-approvals-and-sandbox", r2["args"])
+                        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", r2["args"])
                         self.assertTrue(r1["args"][-1].startswith("$fresh "))
                         self.assertTrue(r2["args"][-1].startswith(task_desc))
                         self.assertIn("Complete the task in `./task.md`.", r2["args"][-1])
                     elif cli_kind == "claude":
-                        self.assertIn("--dangerously-skip-permissions", r2["args"])
+                        self.assertNotIn("--dangerously-skip-permissions", r2["args"])
                         self.assertIn("--session-id", r2["args"])
                         self.assertTrue(r2["args"][-1].startswith(task_desc))
                         self.assertIn("Complete the task in `./task.md`.", r2["args"][-1])
                     else:
-                        self.assertIn("--allow-all", r2["args"])
+                        self.assertNotIn("--allow-all", r2["args"])
                         self.assertNotIn("--name", r2["args"])
                         self.assertIn("--session-id", r2["args"])
                         i_idx = r2["args"].index("-i")

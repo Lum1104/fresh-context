@@ -422,10 +422,12 @@ def build_round2_prompt(cwd: Path, state: dict[str, Any]) -> str:
         "Earlier work in this workspace left `./draft.md`, `./log.md`, and any code changes. "
         "Understand `./task.md` on your own first, then examine `./draft.md`, `./log.md`, and existing changes critically — "
         "re-verify claims yourself rather than taking prior hypotheses, experiments, or conclusions at face value, "
-        "and feel free to build on, fix, or overturn the earlier approach "
-        f'(`python3 -B "{engine_py}" diff-baseline` to view prior changes, '
-        f'`python3 -B "{engine_py}" restore-baseline --confirm` to roll them back).\n\n'
-        "Update `./log.md` with your work and append `<!-- FRESH_STATUS: DONE -->` at the end of `./log.md` when finished."
+        "and feel free to build on, fix, or overturn the earlier approach. "
+        f'Use `python3 -B "{engine_py}" diff-baseline` to inspect prior changes. '
+        "Make any corrections with file-editing tools, preserving the user's existing work.\n\n"
+        "Respect the current CLI permissions and approval policy. If you need the user's input or approval, "
+        "append `<!-- FRESH_STATUS: WAITING_FOR_USER -->` to `./log.md` when possible and pause. "
+        "Update `./log.md` with your work and append `<!-- FRESH_STATUS: DONE -->` when finished and verified."
     )
 
 
@@ -758,23 +760,22 @@ def handle_hook_user_prompt_submit(payload: dict[str, Any]) -> int:
         if int(state.get("round", 1)) == 2 and not state.get("round2_prompt_delivered"):
             state["round2_prompt_delivered"] = True
             save_state(cwd, state)
-            if "restore-baseline --confirm" not in prompt:
-                prompt_file = state.get("round2_prompt_file")
-                if prompt_file and Path(prompt_file).is_file():
-                    r2_text = Path(prompt_file).read_text(encoding="utf-8").strip()
-                    if r2_text:
-                        print(
-                            json.dumps(
-                                {
-                                    "hookSpecificOutput": {
-                                        "hookEventName": "UserPromptSubmit",
-                                        "additionalContext": r2_text,
-                                    }
-                                },
-                                ensure_ascii=False,
-                            )
+            prompt_file = state.get("round2_prompt_file")
+            if prompt_file and Path(prompt_file).is_file():
+                r2_text = Path(prompt_file).read_text(encoding="utf-8").strip()
+                if r2_text and r2_text != prompt.strip():
+                    print(
+                        json.dumps(
+                            {
+                                "hookSpecificOutput": {
+                                    "hookEventName": "UserPromptSubmit",
+                                    "additionalContext": r2_text,
+                                }
+                            },
+                            ensure_ascii=False,
                         )
-                        return 0
+                    )
+                    return 0
             return 0
         if changed:
             save_state(cwd, state)

@@ -30,8 +30,66 @@ class CliArgumentsTest(unittest.TestCase):
     def test_claude_resume_and_worktree_options_do_not_reopen_old_session(self) -> None:
         args = ["--from-pr", "123", "--teleport=old-session", "--fork-session", "--worktree", "branch", "--tmux=classic", "-p", "old task"]
         command = fresh_supervisor.build_round2_cmd("claude", "claude", args, False, "new task")
-        self.assertEqual(command[:3], ["claude", "-p", "--dangerously-skip-permissions"])
-        self.assertEqual(len(command), 6)
+        self.assertEqual(command[:3], ["claude", "-p", "--session-id"])
+        self.assertEqual(len(command), 5)
+
+    def test_fresh_session_uses_default_permissions(self) -> None:
+        for cli in ("claude", "codex", "copilot"):
+            with self.subTest(cli=cli):
+                command = fresh_supervisor.build_round2_cmd(cli, cli, [], False, "review")
+                self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", command)
+                self.assertNotIn("--dangerously-skip-permissions", command)
+                self.assertNotIn("--allow-all", command)
+
+    def test_codex_permission_options_survive_handoff(self) -> None:
+        for policy in (
+            ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+            ["-s", "workspace-write", "-a", "never"],
+            ["--sandbox=read-only", "--ask-for-approval=on-request"],
+            ["--approve-for-me"],
+            ["--full-auto"],
+            ["--yolo"],
+            ["--dangerously-bypass-approvals-and-sandbox"],
+            ["-c", 'sandbox_mode="workspace-write"', "--profile", "restricted"],
+        ):
+            with self.subTest(policy=policy):
+                command = fresh_supervisor.build_round2_cmd(
+                    "codex", "codex", [*policy, "resume", "--last", "old task"], False, "review"
+                )
+                self.assertEqual(command, ["codex", *policy, "review"])
+
+    def test_claude_permission_options_survive_handoff(self) -> None:
+        for policy in (
+            ["--permission-mode", "plan", "--disallowedTools", "Bash", "--model", "sonnet"],
+            ["--permission-mode=default", "--permission-prompt-tool", "mcp__approval"],
+            ["--allow-dangerously-skip-permissions"],
+            ["--dangerously-skip-permissions"],
+        ):
+            with self.subTest(policy=policy):
+                command = fresh_supervisor.build_round2_cmd(
+                    "claude", "claude", [*policy, "--resume", "old-session", "-p", "old task"], False, "review"
+                )
+                self.assertEqual(command[1:1 + len(policy)], policy)
+                self.assertEqual(command[1 + len(policy):3 + len(policy)], ["-p", "--session-id"])
+                self.assertNotIn("old-session", command)
+                self.assertEqual(command[-1], "review")
+
+    def test_copilot_permission_options_survive_handoff(self) -> None:
+        for policy in (
+            ["--assisted-approval", "--deny-tool", "shell(git push)", "--allow-tool=read"],
+            ["--allow-all", "--deny-url", "example.com"],
+            ["--yolo"],
+            ["--no-sandbox"],
+            ["--sandbox", "--allow-all-paths"],
+        ):
+            with self.subTest(policy=policy):
+                command = fresh_supervisor.build_round2_cmd(
+                    "copilot", "copilot", [*policy, "--resume", "old-session", "--prompt=old task"], False, "review"
+                )
+                self.assertEqual(command[1:1 + len(policy)], policy)
+                self.assertEqual(command[1 + len(policy)], "--session-id")
+                self.assertNotIn("old-session", command)
+                self.assertEqual(command[-2:], ["-p", "review"])
 
     def test_directory_options_are_consumed_once(self) -> None:
         for cli in ("copilot", "codex"):

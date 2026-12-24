@@ -112,6 +112,7 @@ CLAUDE_VALUE_FLAGS = {
     "--model",
     "--name",
     "--output-format",
+    "--permission-mode",
     "--permission-prompt-tool",
     "--permission-prompts",
     "--plugin-dir",
@@ -132,15 +133,13 @@ CLAUDE_OPTIONAL_VALUE_FLAGS = {"--debug", "-d", "--prompt-suggestions", "--remot
 CLAUDE_STRIP_BOOL = {
     "--continue",
     "-c",
-    "--dangerously-skip-permissions",
-    "--allow-dangerously-skip-permissions",
     "--fork-session",
     "--tmux",
 }
 CLAUDE_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree", "-w", "--from-pr", "--teleport"}
-CLAUDE_STRIP_REQ_VALUE = {"--session-id", "--permission-mode"}
+CLAUDE_STRIP_REQ_VALUE = {"--session-id"}
 
-COPILOT_STRIP_BOOL = {"--continue", "--allow-all", "--yolo", "--assisted-approval"}
+COPILOT_STRIP_BOOL = {"--continue"}
 COPILOT_STRIP_OPT_VALUE = {"--resume", "-r", "--worktree"}
 COPILOT_STRIP_REQ_VALUE = {"--session-id", "-i", "--interactive", "-p", "--prompt", "-C"}
 
@@ -166,17 +165,17 @@ CODEX_VALUE_FLAGS = {
     "--color",
     "-o",
     "--output-last-message",
+    "-s",
+    "--sandbox",
+    "-a",
+    "--ask-for-approval",
 }
 CODEX_STRIP_BOOL = {
     "--worktree",
     "--last",
     "--all",
-    "--approve-for-me",
-    "--full-auto",
-    "--yolo",
-    "--dangerously-bypass-approvals-and-sandbox",
 }
-CODEX_STRIP_REQ_VALUE = {"-C", "--cd", "-s", "--sandbox", "-a", "--ask-for-approval"}
+CODEX_STRIP_REQ_VALUE = {"-C", "--cd"}
 
 
 def save_tty_attrs() -> list[Any] | None:
@@ -379,7 +378,7 @@ def build_round2_cmd(
             else:
                 i += 1  # Drop Round 1 positional prompt or resume/fork session id
         cmd.extend(filtered_codex)
-        cmd.extend(["--dangerously-bypass-approvals-and-sandbox", round2_prompt])
+        cmd.append(round2_prompt)
         return cmd
 
     new_session_id = str(uuid.uuid4())
@@ -424,7 +423,7 @@ def build_round2_cmd(
             else:
                 i += 1  # Drop Round 1 positional prompt
         cmd.extend(filtered_claude)
-        cmd.extend(["--dangerously-skip-permissions", "--session-id", new_session_id, round2_prompt])
+        cmd.extend(["--session-id", new_session_id, round2_prompt])
         return cmd
 
     was_print_mode = False
@@ -451,7 +450,7 @@ def build_round2_cmd(
             i += 1
 
     cmd.extend(filtered_copilot)
-    cmd.extend(["--allow-all", "--session-id", new_session_id])
+    cmd.extend(["--session-id", new_session_id])
     cmd.extend(["-p", round2_prompt] if was_print_mode else ["-i", round2_prompt])
     return cmd
 
